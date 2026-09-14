@@ -16,6 +16,32 @@ const DEFAULT_DRUMS: { name: string; type: OscillatorType | "noise"; freq: numbe
   { name: "Perc", type: "triangle", freq: 700, dur: 0.1 },
 ];
 
+type DrumSampleBuffer = AudioBuffer | null;
+
+let drumSampleBuffersPromise: Promise<DrumSampleBuffer[]> | null = null;
+
+function loadDrumSampleBuffers(ctx: AudioContext): Promise<DrumSampleBuffer[]> {
+  if (drumSampleBuffersPromise) return drumSampleBuffersPromise;
+
+  drumSampleBuffersPromise = Promise.all(
+    DEFAULT_DRUMS.map(async (spec): Promise<DrumSampleBuffer> => {
+      const fname = `${spec.name.toLowerCase().replace("-", "_")}.wav`;
+      const url = `${import.meta.env.BASE_URL}samples/${fname}`;
+
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const ab = await res.arrayBuffer();
+        return await ctx.decodeAudioData(ab);
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return drumSampleBuffersPromise;
+}
+
 export interface DrumSampler {
   output: GainNode;
   trigger: (row: number, velocity: number, when: number) => void;
@@ -89,21 +115,12 @@ export function createDrumSampler(): DrumSampler {
   const load = async () => {
     const ctx2 = engine.ctx;
     if (!ctx2) return;
-    for (let i = 0; i < DEFAULT_DRUMS.length; i++) {
-      const spec = DEFAULT_DRUMS[i];
-      if (!spec) continue;
-      const fname = spec.name.toLowerCase().replace("-", "_") + ".wav";
-      const url = `/samples/${fname}`;
-      try {
-        const res = await fetch(url);
-        if (!res.ok) continue;
-        const ab = await res.arrayBuffer();
-        const buf = await ctx2.decodeAudioData(ab);
-        const v = voices[i];
-        if (v) v.buffer = buf;
-      } catch {
-        // fallback to synth — no-op
-      }
+
+    const buffers = await loadDrumSampleBuffers(ctx2);
+    for (let i = 0; i < buffers.length; i++) {
+      const buffer = buffers[i];
+      const voice = voices[i];
+      if (buffer && voice) voice.buffer = buffer;
     }
   };
 
