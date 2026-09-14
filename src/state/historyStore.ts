@@ -2,21 +2,25 @@ import { create } from "zustand";
 import { useProjectStore } from "./projectStore";
 import type { Project } from "@/model/project";
 
-const MAX_ENTRIES = 200;
+export const HISTORY_MEMORY_LIMIT_BYTES = 40 * 1024 * 1024;
 
-interface Entry {
+export interface HistoryEntry {
+  id: number;
   project: Project;
   label: string;
   ts: number;
 }
 
 export interface HistoryState {
-  undoStack: Entry[];
-  redoStack: Entry[];
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
+  memoryBytes: number;
   recording: boolean;
   groupActive: boolean;
   groupLabel: string;
-  /** capture a snapshot before mutation */
+  groupStartProject: Project | null;
+  groupEntryId: number | null;
+  /** Capture the immutable project reference immediately before a mutation. */
   pushBefore: (label: string) => void;
   beginGroup: (label: string) => void;
   endGroup: () => void;
@@ -25,78 +29,187 @@ export interface HistoryState {
   clear: () => void;
 }
 
-function deepClone<T>(o: T): T {
-  return structuredClone(o);
+let entryCounter = 0;
+
+function makeEntry(project: Project, label: string): HistoryEntry {
+  return { id: ++entryCounter, project, label, ts: Date.now() };
+}
+
+/**
+ * Estimate the retained object graph, counting immer-shared objects only once.
+ * This is deliberately approximate: it is a budget, not a heap profiler.
+ */
+export function estimateHistoryBytes(entries: readonly HistoryEntry[]): number {
+  const seen = new WeakSet<object>();
+
+  const visit = (value: unknown): number => {
+    if (value === null || value === undefined) return 0;
+    if (typeof value === "string") return value.length * 2;
+    if (typeof value === "number") return 8;
+    if (typeof value === "boolean") return 4;
+    if (typeof value !== "object") return 0;
+    if (seen.has(value)) return 0;
+    seen.add(value);
+
+    if (value instanceof ArrayBuffer) return value.byteLength;
+    if (ArrayBuffer.isView(value)) return value.byteLength;
+
+    let bytes = Array.isArray(value) ? 24 : 16;
+    for (const [key, child] of Object.entries(value)) {
+      bytes += key.length * 2 + 8;
+      bytes += visit(child);
+    }
+    return bytes;
+  };
+
+  let bytes = 0;
+  for (const entry of entries) {
+    bytes += 48 + entry.label.length * 2;
+    bytes += visit(entry.project);
+  }
+  return bytes;
+}
+
+function fitBudget(
+  undoStack: HistoryEntry[],
+  redoStack: HistoryEntry[],
+): { undoStack: HistoryEntry[]; redoStack: HistoryEntry[]; memoryBytes: number } {
+  let undo = undoStack;
+  let redo = redoStack;
+  let memoryBytes = estimateHistoryBytes([...undo, ...redo]);
+
+  if (memoryBytes > HISTORY_MEMORY_LIMIT_BYTES) {
+    const undoCount = undo.length;
+    const totalCount = undoCount + redo.length;
+    let low = 1;
+    let high = totalCount;
+    while (low < high) {
+      const removed = Math.floor((low + high) / 2);
+      const removedUndo = Math.min(removed, undoCount);
+      const removedRedo = Math.max(0, removed - undoCount);
+      const candidateBytes = estimateHistoryBytes([
+        ...undo.slice(removedUndo),
+        ...redo.slice(removedRedo),
+      ]);
+      if (candidateBytes <= HISTORY_MEMORY_LIMIT_BYTES) high = removed;
+      else low = removed + 1;
+    }
+    const removedUndo = Math.min(low, undoCount);
+    const removedRedo = Math.max(0, low - undoCount);
+    undo = undo.slice(removedUndo);
+    redo = redo.slice(removedRedo);
+    memoryBytes = estimateHistoryBytes([...undo, ...redo]);
+  }
+
+  return { undoStack: undo, redoStack: redo, memoryBytes };
 }
 
 export const useHistoryStore = create<HistoryState>()((set, get) => ({
   undoStack: [],
   redoStack: [],
+  memoryBytes: 0,
   recording: true,
   groupActive: false,
   groupLabel: "",
+  groupStartProject: null,
+  groupEntryId: null,
 
   pushBefore: (label) => {
+    const state = get();
+    if (!state.recording || state.groupActive) return;
     const project = useProjectStore.getState().project;
-    set((s) => {
-      const cur: Entry = { project: deepClone(project), label, ts: Date.now() };
-      const next = s.undoStack.slice();
-      next.push(cur);
-      while (next.length > MAX_ENTRIES) next.shift();
-      return { undoStack: next, redoStack: [] };
-    });
+    const entry = makeEntry(project, label);
+    set(fitBudget([...state.undoStack, entry], []));
   },
 
   beginGroup: (label) => {
-    const s = get();
-    if (s.groupActive) return;
+    const state = get();
+    if (!state.recording || state.groupActive) return;
     const project = useProjectStore.getState().project;
+    const entry = makeEntry(project, label);
+    const fitted = fitBudget([...state.undoStack, entry], []);
     set({
+      ...fitted,
       groupActive: true,
       groupLabel: label,
-      undoStack: (() => {
-        const cur: Entry = { project: deepClone(project), label, ts: Date.now() };
-        const next = s.undoStack.slice();
-        next.push(cur);
-        while (next.length > MAX_ENTRIES) next.shift();
-        return next;
-      })(),
-      redoStack: [],
+      groupStartProject: project,
+      groupEntryId: fitted.undoStack.some((candidate) => candidate.id === entry.id)
+        ? entry.id
+        : null,
     });
   },
-  endGroup: () => set({ groupActive: false, groupLabel: "" }),
+
+  endGroup: () => {
+    const state = get();
+    if (!state.groupActive) return;
+    let undoStack = state.undoStack;
+    if (
+      state.groupEntryId !== null &&
+      useProjectStore.getState().project === state.groupStartProject
+    ) {
+      undoStack = undoStack.filter((entry) => entry.id !== state.groupEntryId);
+    }
+    const fitted = fitBudget(undoStack, state.redoStack);
+    set({
+      ...fitted,
+      groupActive: false,
+      groupLabel: "",
+      groupStartProject: null,
+      groupEntryId: null,
+    });
+  },
 
   undo: () => {
-    const s = get();
-    if (s.undoStack.length === 0) return false;
-    const prev = s.undoStack[s.undoStack.length - 1];
-    if (!prev) return false;
-    const cur = useProjectStore.getState().project;
-    set({
-      recording: false,
-      undoStack: s.undoStack.slice(0, -1),
-      redoStack: [...s.redoStack, { project: deepClone(cur), label: prev.label, ts: Date.now() }],
-    });
-    useProjectStore.getState().loadProject(deepClone(prev.project));
-    set({ recording: true });
+    const state = get();
+    if (state.groupActive) state.endGroup();
+    const currentState = get();
+    const previous = currentState.undoStack.at(-1);
+    if (!previous) return false;
+
+    const current = useProjectStore.getState().project;
+    const fitted = fitBudget(
+      currentState.undoStack.slice(0, -1),
+      [...currentState.redoStack, makeEntry(current, previous.label)],
+    );
+    set({ ...fitted, recording: false });
+    try {
+      useProjectStore.getState().loadProject(previous.project);
+    } finally {
+      set({ recording: true });
+    }
     return true;
   },
 
   redo: () => {
-    const s = get();
-    if (s.redoStack.length === 0) return false;
-    const next = s.redoStack[s.redoStack.length - 1];
+    const state = get();
+    if (state.groupActive) state.endGroup();
+    const currentState = get();
+    const next = currentState.redoStack.at(-1);
     if (!next) return false;
-    const cur = useProjectStore.getState().project;
-    set({
-      recording: false,
-      redoStack: s.redoStack.slice(0, -1),
-      undoStack: [...s.undoStack, { project: deepClone(cur), label: next.label, ts: Date.now() }],
-    });
-    useProjectStore.getState().loadProject(deepClone(next.project));
-    set({ recording: true });
+
+    const current = useProjectStore.getState().project;
+    const fitted = fitBudget(
+      [...currentState.undoStack, makeEntry(current, next.label)],
+      currentState.redoStack.slice(0, -1),
+    );
+    set({ ...fitted, recording: false });
+    try {
+      useProjectStore.getState().loadProject(next.project);
+    } finally {
+      set({ recording: true });
+    }
     return true;
   },
 
-  clear: () => set({ undoStack: [], redoStack: [] }),
+  clear: () =>
+    set({
+      undoStack: [],
+      redoStack: [],
+      memoryBytes: 0,
+      recording: true,
+      groupActive: false,
+      groupLabel: "",
+      groupStartProject: null,
+      groupEntryId: null,
+    }),
 }));

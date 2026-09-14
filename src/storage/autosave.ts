@@ -1,93 +1,139 @@
+import type { Project } from "@/model/project";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
-import { putProject, pushRevision, getLatestProject } from "./indexeddb";
+import {
+  getLatestProject,
+  getProject,
+  listRevisions,
+  putProject,
+  pushRevision,
+} from "./indexeddb";
 
-const DEBOUNCE_MS = 2000;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let lastSerialized = "";
+export const AUTOSAVE_DEBOUNCE_MS = 2000;
+export const REVISION_INTERVAL_MS = 5 * 60 * 1000;
+const SAVED_INDICATOR_MS = 2000;
 
-function indicator(state: "idle" | "saving" | "saved" | "error") {
-  const el = document.getElementById("save-indicator");
-  if (!el) return;
-  if (state === "saving") el.textContent = "저장 중…";
-  else if (state === "saved") el.textContent = "저장됨";
-  else if (state === "error") el.textContent = "저장 실패";
-  else el.textContent = "";
-  if (state === "saved") {
-    setTimeout(() => {
-      if (el.textContent === "저장됨") el.textContent = "";
-    }, 2000);
-  }
+const lastRevisionAt = new Map<string, number>();
+
+async function revisionTimestamp(projectId: string): Promise<number> {
+  const known = lastRevisionAt.get(projectId);
+  if (known !== undefined) return known;
+  const revisions = await listRevisions(projectId);
+  const latest = revisions.reduce((max, revision) => Math.max(max, revision.ts), 0);
+  lastRevisionAt.set(projectId, latest);
+  return latest;
 }
 
-async function performSave() {
-  const project = structuredClone(useProjectStore.getState().project);
-  try {
-    indicator("saving");
-    project.meta.updatedAt = Date.now();
-    await putProject(project);
-    indicator("saved");
-    // every 10 saves, push a revision (keep history short)
-    if (Math.random() < 0.2) await pushRevision(project);
-  } catch (e) {
-    console.warn("autosave failed", e);
-    indicator("error");
-    useUiStore.getState().showToast("저장 실패. 다시 시도", "error");
+async function persistProject(projectRef: Project, savedAt: number): Promise<void> {
+  const project: Project = {
+    ...projectRef,
+    meta: { ...projectRef.meta, updatedAt: savedAt },
+  };
+  await putProject(project);
+
+  const previousRevisionAt = await revisionTimestamp(project.id);
+  if (savedAt - previousRevisionAt >= REVISION_INTERVAL_MS) {
+    await pushRevision(project);
+    lastRevisionAt.set(project.id, savedAt);
   }
 }
 
 export function startAutosave(): () => void {
-  const trigger = () => {
-    const project = useProjectStore.getState().project;
-    const serialized = JSON.stringify({
-      ...project,
-      meta: { ...project.meta, updatedAt: 0 }, // ignore timestamp churn
+  let observedProject = useProjectStore.getState().project;
+  let pendingProject: Project | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  let saveChain = Promise.resolve();
+
+  const setSaveState = useUiStore.getState().setSaveState;
+
+  const save = (project: Project) => {
+    saveChain = saveChain.then(async () => {
+      if (stopped) return;
+      setSaveState("saving");
+      try {
+        await persistProject(project, Date.now());
+        if (stopped) return;
+        if (project !== observedProject) {
+          setSaveState("idle");
+          return;
+        }
+        setSaveState("saved");
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          if (!stopped && useUiStore.getState().saveState === "saved") {
+            setSaveState("idle");
+          }
+        }, SAVED_INDICATOR_MS);
+      } catch (error) {
+        console.warn("autosave failed", error);
+        if (stopped) return;
+        setSaveState("error");
+        useUiStore.getState().showToast("저장 실패. 다시 시도", "error");
+      }
     });
-    if (serialized === lastSerialized) return;
-    lastSerialized = serialized;
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(performSave, DEBOUNCE_MS);
   };
 
-  const unsub = useProjectStore.subscribe(trigger);
-
-  const beforeUnload = () => {
+  const flushPending = () => {
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    void performSave();
+    const project = pendingProject;
+    pendingProject = null;
+    if (project) save(project);
   };
+
+  const schedule = (project: Project) => {
+    pendingProject = project;
+    if (useUiStore.getState().saveState !== "saving") setSaveState("idle");
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushPending, AUTOSAVE_DEBOUNCE_MS);
+  };
+
+  const unsubscribe = useProjectStore.subscribe((state) => {
+    if (state.project === observedProject) return;
+    observedProject = state.project;
+    schedule(state.project);
+  });
+
+  const beforeUnload = () => flushPending();
   window.addEventListener("beforeunload", beforeUnload);
 
   return () => {
-    unsub();
+    stopped = true;
+    unsubscribe();
     window.removeEventListener("beforeunload", beforeUnload);
     if (saveTimer) clearTimeout(saveTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+    saveTimer = null;
+    idleTimer = null;
+    pendingProject = null;
+    setSaveState("idle");
   };
+}
+
+async function loadRevisionTimestamp(projectId: string): Promise<void> {
+  try {
+    await revisionTimestamp(projectId);
+  } catch (error) {
+    // Revision recovery is optional; failure must not prevent the project load.
+    console.warn("revision metadata load failed", error);
+  }
 }
 
 export async function loadLatestProject(): Promise<boolean> {
   try {
-    const params = new URLSearchParams(location.search);
-    const pid = params.get("p");
-    if (pid) {
-      const { getProject } = await import("./indexeddb");
-      const p = await getProject(pid);
-      if (p) {
-        useProjectStore.getState().loadProject(p);
-        lastSerialized = JSON.stringify({ ...p, meta: { ...p.meta, updatedAt: 0 } });
-        return true;
-      }
-    }
-    const latest = await getLatestProject();
-    if (latest) {
-      useProjectStore.getState().loadProject(latest);
-      lastSerialized = JSON.stringify({ ...latest, meta: { ...latest.meta, updatedAt: 0 } });
-      return true;
-    }
-  } catch (e) {
-    console.warn("loadLatestProject failed", e);
+    const projectId = new URLSearchParams(location.search).get("p");
+    const project = projectId ? await getProject(projectId) : await getLatestProject();
+    if (!project) return false;
+    useProjectStore.getState().loadProject(project);
+    useUiStore.getState().setSaveState("idle");
+    await loadRevisionTimestamp(project.id);
+    return true;
+  } catch (error) {
+    console.warn("loadLatestProject failed", error);
+    return false;
   }
-  return false;
 }

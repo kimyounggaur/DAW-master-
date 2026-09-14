@@ -1,9 +1,13 @@
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { ChannelStrip } from "./ChannelStrip";
+import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import s from "./Mixer.module.css";
 
+const PERF_ENABLED = isPerfOverlayEnabled();
+
 export function Mixer() {
+  if (PERF_ENABLED) recordRender("Mixer");
   const tracks = useProjectStore((state) => state.project.tracks);
   const addTrack = useProjectStore((state) => state.addTrack);
   const selectTrack = useUiStore((state) => state.selectTrack);

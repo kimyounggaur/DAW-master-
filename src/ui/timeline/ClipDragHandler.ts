@@ -1,6 +1,7 @@
 import type { TimelineCanvas, HitResult } from "./TimelineCanvas";
 import { xToBeat } from "./timelineGeom";
 import { useProjectStore } from "@/state/projectStore";
+import { useHistoryStore } from "@/state/historyStore";
 import { useUiStore } from "@/state/uiStore";
 import { getPositionBeats, seek } from "@/audio/positionBus";
 import { snapBeat } from "@/model/time";
@@ -88,6 +89,7 @@ export function attachClipDragHandler(
         const clip = useProjectStore.getState().project.clips[drag.hit.clipId];
         if (!clip) return;
         if (drag.hit.handle === "right") {
+          useHistoryStore.getState().beginGroup("클립 길이 조정");
           drag = {
             kind: "resizeClip",
             clipId: drag.hit.clipId,
@@ -95,6 +97,7 @@ export function attachClipDragHandler(
             startX: drag.startX,
           };
         } else {
+          useHistoryStore.getState().beginGroup("클립 이동");
           drag = {
             kind: "moveClip",
             clipId: drag.hit.clipId,
@@ -140,6 +143,9 @@ export function attachClipDragHandler(
   };
 
   const onMouseUp = () => {
+    if (drag.kind === "moveClip" || drag.kind === "resizeClip") {
+      useHistoryStore.getState().endGroup();
+    }
     drag = { kind: "idle" };
   };
 
@@ -189,6 +195,9 @@ export function attachClipDragHandler(
         ui.selectClip(null);
       }
     } else if (e.key === "Escape") {
+      if (drag.kind === "moveClip" || drag.kind === "resizeClip") {
+        useHistoryStore.getState().endGroup();
+      }
       drag = { kind: "idle" };
     } else if (e.key === "s" && !e.metaKey && !e.ctrlKey) {
       if (ui.selectedClipId) {
@@ -210,6 +219,9 @@ export function attachClipDragHandler(
   window.addEventListener("keydown", onKey);
 
   return () => {
+    if (drag.kind === "moveClip" || drag.kind === "resizeClip") {
+      useHistoryStore.getState().endGroup();
+    }
     canvas.removeEventListener("mousedown", onMouseDown);
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);

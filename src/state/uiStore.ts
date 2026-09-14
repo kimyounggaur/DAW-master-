@@ -4,6 +4,7 @@ export type SnapValue = "bar" | "beat" | "1/16";
 export type MainView = "timeline" | "launcher" | "mixer";
 export type BottomTab = "device" | "pattern" | "piano" | "automation";
 export type LeftTab = "samples" | "instruments" | "effects" | "templates";
+export type SaveState = "idle" | "saving" | "saved" | "error";
 
 export interface UiState {
   selectedTrackId: string | null;
@@ -17,6 +18,7 @@ export interface UiState {
   bottomTab: BottomTab;
   leftTab: LeftTab;
   bottomVisible: boolean;
+  saveState: SaveState;
   toast: { id: number; message: string; kind: "info" | "error" | "success" } | null;
   selectTrack: (id: string | null) => void;
   selectClip: (id: string | null) => void;
@@ -27,6 +29,7 @@ export interface UiState {
   setBottomTab: (t: BottomTab) => void;
   setLeftTab: (t: LeftTab) => void;
   setBottomVisible: (v: boolean) => void;
+  setSaveState: (state: SaveState) => void;
   showToast: (message: string, kind?: "info" | "error" | "success") => void;
   clearToast: () => void;
 }
@@ -45,6 +48,7 @@ export const useUiStore = create<UiState>()((set) => ({
   bottomTab: "device",
   leftTab: "samples",
   bottomVisible: true,
+  saveState: "idle",
   toast: null,
 
   selectTrack: (id) => set({ selectedTrackId: id, selectedClipId: null }),
@@ -64,6 +68,7 @@ export const useUiStore = create<UiState>()((set) => ({
   setBottomTab: (t) => set({ bottomTab: t, bottomVisible: true }),
   setLeftTab: (t) => set({ leftTab: t }),
   setBottomVisible: (v) => set({ bottomVisible: v }),
+  setSaveState: (saveState) => set({ saveState }),
   showToast: (message, kind = "info") => {
     const id = ++toastCounter;
     set({ toast: { id, message, kind } });

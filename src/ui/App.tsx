@@ -19,7 +19,6 @@ import { subscribeDeviceSync } from "@/audio/devices/chain";
 import { startAutosave, loadLatestProject } from "@/storage/autosave";
 import { loadSampleMetadata } from "@/storage/opfs";
 import { useHistoryStore } from "@/state/historyStore";
-import { useProjectStore } from "@/state/projectStore";
 import { subscribePositionDiscontinuity } from "@/audio/positionBus";
 import {
   cleanupPlayback,
@@ -29,19 +28,33 @@ import { subscribeTrackLifecycle } from "@/audio/tracks/lifecycle";
 import { installLauncherController } from "@/audio/launcherController";
 import { installSamplePrefetch } from "@/audio/samplePrefetch";
 import { subscribeAudioClipEditLifecycle } from "@/audio/clipEditLifecycle";
+import { setMeterBusActive } from "@/audio/meterBus";
+import {
+  installPerfOverlay,
+  isPerfOverlayEnabled,
+  recordRender,
+} from "@/lib/perf";
 import s from "./App.module.css";
 
+const PERF_ENABLED = isPerfOverlayEnabled();
+
 export function App() {
+  if (PERF_ENABLED) recordRender("App");
   const toast = useUiStore((st) => st.toast);
   const bottomVisible = useUiStore((st) => st.bottomVisible);
+  const mainView = useUiStore((st) => st.mainView);
   const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
+    const stopPerfOverlay = installPerfOverlay();
     const btn = document.getElementById("export-btn");
-    if (!btn) return;
+    if (!btn) return stopPerfOverlay;
     const onClick = () => setExportOpen(true);
     btn.addEventListener("click", onClick);
-    return () => btn.removeEventListener("click", onClick);
+    return () => {
+      btn.removeEventListener("click", onClick);
+      stopPerfOverlay();
+    };
   }, []);
 
   useEffect(() => {
@@ -53,8 +66,11 @@ export function App() {
     const stopSamplePrefetch = installSamplePrefetch();
     const unsubAudioClipEdits = subscribeAudioClipEditLifecycle();
     void loadSampleMetadata();
-    void loadLatestProject();
-    const stopAutosave = startAutosave();
+    let disposed = false;
+    let stopAutosave: (() => void) | null = null;
+    void loadLatestProject().then(() => {
+      if (!disposed) stopAutosave = startAutosave();
+    });
     let stop: (() => void) | null = null;
     let stopMetronome: (() => void) | null = null;
     const stopMixer = subscribeMixerSync();
@@ -68,6 +84,7 @@ export function App() {
       startScheduler();
     });
     return () => {
+      disposed = true;
       unsub();
       unsubTransport();
       unsubTrackLifecycle();
@@ -82,38 +99,14 @@ export function App() {
       stopMixer();
       stopDevices();
       stopClipScheduler?.();
-      stopAutosave();
+      stopAutosave?.();
     };
   }, []);
 
   useEffect(() => {
-    let last = JSON.stringify(useProjectStore.getState().project);
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const unsub = useProjectStore.subscribe(() => {
-      if (!useHistoryStore.getState().recording) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        const cur = JSON.stringify(useProjectStore.getState().project);
-        if (cur === last) return;
-        // Save the previous state so undo restores it
-        useHistoryStore.setState((s) => {
-          const undoStack = s.undoStack.slice();
-          undoStack.push({
-            project: JSON.parse(last),
-            label: "edit",
-            ts: Date.now(),
-          });
-          while (undoStack.length > 200) undoStack.shift();
-          return { undoStack, redoStack: [] };
-        });
-        last = cur;
-      }, 400);
-    });
-    return () => {
-      unsub();
-      if (timer) clearTimeout(timer);
-    };
-  }, []);
+    setMeterBusActive(mainView === "mixer");
+    return () => setMeterBusActive(false);
+  }, [mainView]);
 
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {

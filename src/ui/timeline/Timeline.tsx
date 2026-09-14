@@ -11,13 +11,18 @@ import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
 import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
 import { secondsToBeats } from "@/model/time";
+import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import s from "./Timeline.module.css";
 
 const SAMPLE_TRANSFER_TYPE = "application/x-flowdaw-sample";
+const PERF_ENABLED = isPerfOverlayEnabled();
 
 export function Timeline() {
+  if (PERF_ENABLED) recordRender("Timeline");
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backgroundCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const contentCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tcRef = useRef<TimelineCanvas | null>(null);
   const [ctxMenu, setCtxMenu] = useState<
     | { x: number; y: number; clipId: string | null; trackId: string | null }
@@ -28,8 +33,11 @@ export function Timeline() {
   const addClip = useProjectStore((st) => st.addClip);
 
   useEffect(() => {
-    if (!canvasRef.current) return;
-    const tc = new TimelineCanvas(canvasRef.current, {
+    const background = backgroundCanvasRef.current;
+    const content = contentCanvasRef.current;
+    const overlay = overlayCanvasRef.current;
+    if (!background || !content || !overlay) return;
+    const tc = new TimelineCanvas({ background, content, overlay }, {
       getProject: () => useProjectStore.getState().project,
       getZoomX: () => useUiStore.getState().zoomX,
       getZoomY: () => useUiStore.getState().zoomY,
@@ -43,14 +51,33 @@ export function Timeline() {
     });
     tcRef.current = tc;
 
-    const unsubProject = useProjectStore.subscribe(() => tc.invalidate());
-    const unsubUi = useUiStore.subscribe(() => tc.invalidate());
-    const unsubT = useTransportStore.subscribe(() => tc.invalidate());
+    const unsubProject = useProjectStore.subscribe((state, previous) => {
+      if (state.project === previous.project) return;
+      if (hasBackgroundLayoutChanged(previous.project, state.project)) {
+        tc.invalidateBackground();
+      }
+      tc.invalidateContent();
+    });
+    const unsubUi = useUiStore.subscribe((state, previous) => {
+      if (
+        state.zoomX !== previous.zoomX ||
+        state.zoomY !== previous.zoomY ||
+        state.scrollX !== previous.scrollX ||
+        state.scrollY !== previous.scrollY
+      ) {
+        tc.invalidateViewport();
+      } else if (
+        state.selectedClipId !== previous.selectedClipId ||
+        state.selectedTrackId !== previous.selectedTrackId
+      ) {
+        tc.invalidateContent();
+      }
+    });
 
     const ro = new ResizeObserver(() => tc.resize());
     if (containerRef.current) ro.observe(containerRef.current);
 
-    const detach = attachClipDragHandler(canvasRef.current, tc, {
+    const detach = attachClipDragHandler(overlay, tc, {
       onContextMenu: (e, hit) => {
         e.preventDefault();
         setCtxMenu({
@@ -68,7 +95,6 @@ export function Timeline() {
       ro.disconnect();
       unsubProject();
       unsubUi();
-      unsubT();
     };
   }, []);
 
@@ -144,7 +170,7 @@ export function Timeline() {
     await engine.init();
     const project = useProjectStore.getState().project;
     const ui = useUiStore.getState();
-    const canvas = canvasRef.current;
+    const canvas = overlayCanvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -229,7 +255,23 @@ export function Timeline() {
       onDrop={onDrop}
       onDragOver={onDragOver}
     >
-      <canvas ref={canvasRef} className={s.canvas} />
+      <canvas
+        ref={backgroundCanvasRef}
+        className={s.canvas}
+        data-timeline-layer="background"
+        aria-hidden="true"
+      />
+      <canvas
+        ref={contentCanvasRef}
+        className={s.canvas}
+        data-timeline-layer="content"
+        aria-hidden="true"
+      />
+      <canvas
+        ref={overlayCanvasRef}
+        className={`${s.canvas} ${s.overlayCanvas}`}
+        data-timeline-layer="overlay"
+      />
       <TrackHeaders />
       <div className={s.addTrack}>
         <button className={s.addBtn} onClick={() => onAddTrack("instrument")}>+ Instrument</button>
@@ -312,4 +354,25 @@ export function Timeline() {
       </span>
     </div>
   );
+}
+
+function hasBackgroundLayoutChanged(
+  previous: import("@/model/project").Project,
+  next: import("@/model/project").Project,
+): boolean {
+  if (
+    previous.meta.timeSig[0] !== next.meta.timeSig[0] ||
+    previous.meta.timeSig[1] !== next.meta.timeSig[1] ||
+    previous.tracks.length !== next.tracks.length
+  ) {
+    return true;
+  }
+  for (let index = 0; index < next.tracks.length; index += 1) {
+    const before = previous.tracks[index];
+    const after = next.tracks[index];
+    if (!before || !after || before.id !== after.id || before.height !== after.height) {
+      return true;
+    }
+  }
+  return false;
 }

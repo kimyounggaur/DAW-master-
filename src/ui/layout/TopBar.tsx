@@ -2,12 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { Play, Pause, Square, Circle, Repeat, Bell, BellOff, Share2, Download } from "lucide-react";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
+import { useUiStore, type SaveState } from "@/state/uiStore";
 import { beatsToBarPos } from "@/model/time";
 import { engine } from "@/audio/engine";
 import { subscribePosition } from "@/audio/positionBus";
+import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import s from "./TopBar.module.css";
 
+const PERF_ENABLED = isPerfOverlayEnabled();
+
 export function TopBar() {
+  if (PERF_ENABLED) recordRender("TopBar");
+  const saveState = useUiStore((state) => state.saveState);
   const title = useProjectStore((st) => st.project.meta.title);
   const setTitle = useProjectStore((st) => st.setTitle);
   const bpm = useProjectStore((st) => st.project.meta.bpm);
@@ -138,7 +144,9 @@ export function TopBar() {
       </div>
 
       <div className={s.right}>
-        <span className={s.saveIndicator} id="save-indicator"></span>
+        <span className={s.saveIndicator} role="status" aria-live="polite">
+          {saveStateLabel(saveState)}
+        </span>
         <button className={s.btn} title="공유" aria-label="공유">
           <Share2 size={14} />
         </button>
@@ -148,4 +156,11 @@ export function TopBar() {
       </div>
     </div>
   );
+}
+
+function saveStateLabel(state: SaveState): string {
+  if (state === "saving") return "저장 중…";
+  if (state === "saved") return "저장됨";
+  if (state === "error") return "저장 실패";
+  return "";
 }

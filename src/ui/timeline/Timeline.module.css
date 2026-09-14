@@ -8,6 +8,10 @@
   position: absolute;
   inset: 0;
   display: block;
+  pointer-events: none;
+}
+.overlayCanvas {
+  pointer-events: auto;
   touch-action: none;
 }
 .addTrack {
