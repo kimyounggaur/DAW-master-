@@ -21,3 +21,10 @@ export interface AudioDevice {
   setBypass: (bypass: boolean) => void;
   dispose: () => void;
 }
+
+export interface AudioDeviceFactoryOptions {
+  /** Project tempo used by tempo-synchronised parameters during offline render. */
+  bpm?: number;
+  /** Defaults to true when bpm is omitted and false for an injected bpm. */
+  followProjectTempo?: boolean;
+}

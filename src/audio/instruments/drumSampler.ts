@@ -1,4 +1,3 @@
-import { engine } from "../engine";
 import { registerVoice, type VoiceHandle } from "../voiceManager";
 
 export interface DrumVoice {
@@ -35,12 +34,16 @@ interface ScheduledDrumVoice {
   readonly cleanupNode: AudioNode | null;
 }
 
-let drumSampleBuffersPromise: Promise<DrumSampleBuffer[]> | null = null;
+const drumSampleBuffersPromises = new Map<
+  number,
+  Promise<DrumSampleBuffer[]>
+>();
 
-function loadDrumSampleBuffers(ctx: AudioContext): Promise<DrumSampleBuffer[]> {
-  if (drumSampleBuffersPromise) return drumSampleBuffersPromise;
+function loadDrumSampleBuffers(ctx: BaseAudioContext): Promise<DrumSampleBuffer[]> {
+  const cached = drumSampleBuffersPromises.get(ctx.sampleRate);
+  if (cached) return cached;
 
-  drumSampleBuffersPromise = Promise.all(
+  const pending = Promise.all(
     DEFAULT_DRUMS.map(async (spec): Promise<DrumSampleBuffer> => {
       const fname = `${spec.name.toLowerCase().replace("-", "_")}.wav`;
       const url = `${import.meta.env.BASE_URL}samples/${fname}`;
@@ -55,8 +58,8 @@ function loadDrumSampleBuffers(ctx: AudioContext): Promise<DrumSampleBuffer[]> {
       }
     }),
   );
-
-  return drumSampleBuffersPromise;
+  drumSampleBuffersPromises.set(ctx.sampleRate, pending);
+  return pending;
 }
 
 export interface DrumSampler {
@@ -68,7 +71,7 @@ export interface DrumSampler {
 }
 
 function makeSynthDrum(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   dest: AudioNode,
   spec: (typeof DEFAULT_DRUMS)[number],
   velocity: number,
@@ -118,9 +121,15 @@ function makeSynthDrum(
   };
 }
 
-export function createDrumSampler(trackId: string): DrumSampler {
-  const ctx = engine.ctx;
-  if (!ctx) throw new Error("engine not ready");
+function isRealtimeContext(ctx: BaseAudioContext): ctx is AudioContext {
+  return !("startRendering" in ctx);
+}
+
+/** Build the same sampler/fallback graph for realtime and offline contexts. */
+export function createDrumSampler(
+  ctx: BaseAudioContext,
+  trackId = "offline",
+): DrumSampler {
   const output = ctx.createGain();
   output.gain.value = 1;
   const voices: DrumVoice[] = DEFAULT_DRUMS.map((drum) => ({ name: drum.name }));
@@ -134,7 +143,11 @@ export function createDrumSampler(trackId: string): DrumSampler {
     output.disconnect();
   };
 
-  const startVoice = (scheduled: ScheduledDrumVoice): VoiceHandle => {
+  const startVoice = (scheduled: ScheduledDrumVoice): VoiceHandle | null => {
+    if (!isRealtimeContext(ctx)) {
+      scheduled.source.start(scheduled.startsAt);
+      return null;
+    }
     let handle: VoiceHandle | null = null;
     handle = registerVoice({
       source: scheduled.source,
@@ -186,7 +199,7 @@ export function createDrumSampler(trackId: string): DrumSampler {
     try {
       scheduled.source.stop(scheduled.endsAt);
     } catch (error) {
-      handle.abort();
+      handle?.abort();
       throw error;
     }
   };

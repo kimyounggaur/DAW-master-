@@ -1,12 +1,64 @@
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
+import { collectEvents } from "./clipEvents";
 import { engine } from "./engine";
 import { currentGeneration } from "./playbackSession";
 import { scheduleDedupe } from "./scheduleDedupe";
 import { addProducer, type ScheduleSegmentContext } from "./scheduler";
 import { registerVoice } from "./voiceManager";
 
-function scheduleClick(
+export interface ScheduledMetronomeClick {
+  readonly oscillator: OscillatorNode;
+  readonly gain: GainNode;
+  readonly endsAt: number;
+}
+
+function isRealtimeContext(ctx: BaseAudioContext): ctx is AudioContext {
+  return !("startRendering" in ctx);
+}
+
+/** Create and schedule the identical click graph in realtime or offline. */
+export function scheduleMetronomeClick(
+  ctx: BaseAudioContext,
+  destination: AudioNode,
+  when: number,
+  accent: boolean,
+  ownerId = "offline",
+): ScheduledMetronomeClick {
+  const oscillator = ctx.createOscillator();
+  const gain = ctx.createGain();
+  oscillator.type = "sine";
+  oscillator.frequency.value = accent ? 1_000 : 800;
+  const attack = 0.005;
+  const release = accent ? 0.045 : 0.025;
+  const endsAt = when + attack + release + 0.05;
+  gain.gain.setValueAtTime(0, when);
+  gain.gain.linearRampToValueAtTime(0.5, when + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + attack + release);
+  oscillator.connect(gain).connect(destination);
+
+  const voice = isRealtimeContext(ctx)
+    ? registerVoice({
+        source: oscillator,
+        gain,
+        owner: { kind: "metronome", id: ownerId },
+        startsAt: when,
+        endsAt,
+      })
+    : null;
+  try {
+    oscillator.start(when);
+    oscillator.stop(endsAt);
+  } catch (error) {
+    voice?.abort();
+    oscillator.disconnect();
+    gain.disconnect();
+    throw error;
+  }
+  return { oscillator, gain, endsAt };
+}
+
+function scheduleRealtimeClick(
   ctx: AudioContext,
   destination: AudioNode,
   beat: number,
@@ -27,32 +79,16 @@ function scheduleClick(
   );
   if (!token) return;
 
-  const oscillator = ctx.createOscillator();
-  const gain = ctx.createGain();
-  oscillator.type = "sine";
-  oscillator.frequency.value = accent ? 1_000 : 800;
-  const attack = 0.005;
-  const release = accent ? 0.045 : 0.025;
-  const endsAt = when + attack + release + 0.05;
-  gain.gain.setValueAtTime(0, when);
-  gain.gain.linearRampToValueAtTime(0.5, when + attack);
-  gain.gain.exponentialRampToValueAtTime(0.0001, when + attack + release);
-  oscillator.connect(gain).connect(destination);
-
-  const voice = registerVoice({
-    source: oscillator,
-    gain,
-    owner: { kind: "metronome", id: `${loopCycle}:${beatKey}` },
-    startsAt: when,
-    endsAt,
-  });
-
   try {
-    oscillator.start(when);
-    oscillator.stop(endsAt);
+    scheduleMetronomeClick(
+      ctx,
+      destination,
+      when,
+      accent,
+      `${loopCycle}:${beatKey}`,
+    );
   } catch (error) {
     scheduleDedupe.release(token);
-    voice.stop();
     throw error;
   }
 }
@@ -75,15 +111,19 @@ export function installMetronome(): () => void {
 
       const generation = segment?.generation ?? currentGeneration();
       const loopCycle = segment?.loopCycle ?? 0;
-      const beatsPerBar = useProjectStore.getState().project.meta.timeSig[0];
-      const firstBeat = Math.ceil(fromBeat * 1e6) / 1e6;
-      for (let beat = Math.ceil(firstBeat); beat < toBeat; beat += 1) {
-        scheduleClick(
+      const project = useProjectStore.getState().project;
+      const events = collectEvents(project, fromBeat, toBeat, {
+        includeLauncher: false,
+        includeMetronome: true,
+      });
+      for (const event of events) {
+        if (event.kind !== "metronome") continue;
+        scheduleRealtimeClick(
           ctx,
           destination,
-          beat,
-          beatToCtxTime(beat),
-          beat % beatsPerBar === 0,
+          event.beat,
+          beatToCtxTime(event.beat),
+          event.accent,
           generation,
           loopCycle,
         );

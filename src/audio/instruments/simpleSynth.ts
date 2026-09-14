@@ -1,4 +1,3 @@
-import { engine } from "../engine";
 import {
   cancelAndHoldAtTime,
   registerVoice,
@@ -22,10 +21,15 @@ interface Voice {
   osc: OscillatorNode;
   filter: BiquadFilterNode;
   amp: GainNode;
-  handle: VoiceHandle;
+  handle: InstrumentVoiceHandle;
   startedAt: number;
   releaseAt: number | null;
 }
+
+type InstrumentVoiceHandle = Pick<
+  VoiceHandle,
+  "abort" | "stop" | "updateEndsAt"
+>;
 
 const DEFAULT_PARAMS = {
   waveform: 0, // 0:saw 1:square 2:triangle 3:sine
@@ -49,16 +53,21 @@ function shapeVelocity(velocity: number): number {
   return Math.pow(normalized, 1.5);
 }
 
-export function createSimpleSynth(trackId: string): SimpleSynth {
-  const readyContext = engine.ctx;
-  if (!readyContext) throw new Error("engine not ready");
-  const ctx: AudioContext = readyContext;
+function isRealtimeContext(ctx: BaseAudioContext): ctx is AudioContext {
+  return !("startRendering" in ctx);
+}
+
+/** Build the same synth graph for realtime and offline rendering contexts. */
+export function createSimpleSynth(
+  ctx: BaseAudioContext,
+  trackId = "offline",
+): SimpleSynth {
   const output = ctx.createGain();
   output.gain.value = 0.3;
 
   const params: Record<string, number> = { ...DEFAULT_PARAMS };
   const voices: Voice[] = [];
-  const managedHandles = new Set<VoiceHandle>();
+  const managedHandles = new Set<InstrumentVoiceHandle>();
   let disposed = false;
   let outputDisconnected = false;
 
@@ -96,20 +105,48 @@ export function createSimpleSynth(trackId: string): SimpleSynth {
     );
     osc.connect(filter).connect(amp).connect(output);
 
-    let handle: VoiceHandle | null = null;
-    handle = registerVoice({
-      source: osc,
-      gain: amp,
-      owner: { kind: "track", trackId, id: "simple-synth" },
-      startsAt: when,
-      endsAt: Number.POSITIVE_INFINITY,
-      cleanup: () => {
-        removeLocalVoice(osc);
-        filter.disconnect();
-        if (handle) managedHandles.delete(handle);
-        disconnectOutputIfFinished();
-      },
-    });
+    let handle: InstrumentVoiceHandle | null = null;
+    const cleanup = (): void => {
+      removeLocalVoice(osc);
+      filter.disconnect();
+      if (handle) managedHandles.delete(handle);
+      disconnectOutputIfFinished();
+    };
+    if (isRealtimeContext(ctx)) {
+      handle = registerVoice({
+        source: osc,
+        gain: amp,
+        owner: { kind: "track", trackId, id: "simple-synth" },
+        startsAt: when,
+        endsAt: Number.POSITIVE_INFINITY,
+        cleanup,
+      });
+    } else {
+      let active = true;
+      const finish = (): void => {
+        if (!active) return;
+        active = false;
+        osc.disconnect();
+        amp.disconnect();
+        cleanup();
+      };
+      osc.onended = finish;
+      handle = {
+        stop: (fadeMs = VOICE_STEAL_FADE_MS) => {
+          if (!active) return;
+          const stopAt = ctx.currentTime + Math.max(5, fadeMs) / 1_000;
+          cancelAndHoldAtTime(amp.gain, ctx.currentTime);
+          amp.gain.linearRampToValueAtTime(0, stopAt);
+          try {
+            osc.stop(stopAt);
+          } catch {
+            finish();
+          }
+        },
+        abort: finish,
+        updateEndsAt: () => undefined,
+      };
+    }
     managedHandles.add(handle);
     try {
       osc.start(when);

@@ -25,7 +25,7 @@ export function getOrCreateInstrument(trackId: string): InstrumentInstance | nul
   if (!node) return null;
 
   if (track.instrument.kind === "drumSampler") {
-    const impl = createDrumSampler(trackId);
+    const impl = createDrumSampler(engine.ctx, trackId);
     impl.output.connect(node.input);
     const inst: InstrumentInstance = { kind: "drumSampler", impl };
     instruments.set(trackId, inst);
@@ -33,7 +33,7 @@ export function getOrCreateInstrument(trackId: string): InstrumentInstance | nul
     return inst;
   }
   if (track.instrument.kind === "simpleSynth") {
-    const impl = createSimpleSynth(trackId);
+    const impl = createSimpleSynth(engine.ctx, trackId);
     impl.output.connect(node.input);
     const inst: InstrumentInstance = { kind: "simpleSynth", impl };
     instruments.set(trackId, inst);

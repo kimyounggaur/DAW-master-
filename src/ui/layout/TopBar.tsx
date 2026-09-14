@@ -11,7 +11,11 @@ import s from "./TopBar.module.css";
 
 const PERF_ENABLED = isPerfOverlayEnabled();
 
-export function TopBar() {
+interface TopBarProps {
+  onExport?: () => void;
+}
+
+export function TopBar({ onExport }: TopBarProps) {
   if (PERF_ENABLED) recordRender("TopBar");
   const saveState = useUiStore((state) => state.saveState);
   const title = useProjectStore((st) => st.project.meta.title);
@@ -81,12 +85,7 @@ export function TopBar() {
       </div>
 
       <div className={s.center}>
-        <button
-          className={s.btn}
-          onClick={onStop}
-          title="정지하고 처음으로"
-          aria-label="정지"
-        >
+        <button className={s.btn} onClick={onStop} title="정지하고 처음으로" aria-label="정지">
           <Square size={14} />
         </button>
         <button
@@ -123,7 +122,9 @@ export function TopBar() {
         </button>
 
         <div className={s.meta}>
-          <span ref={positionRef} className={s.position}>1.1.1</span>
+          <span ref={positionRef} className={s.position}>
+            1.1.1
+          </span>
           <div className={s.field}>
             <span>BPM</span>
             <input
@@ -159,7 +160,12 @@ export function TopBar() {
         <button className={s.btn} title="공유" aria-label="공유">
           <Share2 size={14} />
         </button>
-        <button className={s.btn} title="내보내기 (WAV)" aria-label="내보내기" id="export-btn">
+        <button
+          className={s.btn}
+          title="오디오 내보내기"
+          aria-label="오디오 내보내기"
+          onClick={onExport}
+        >
           <Download size={14} />
         </button>
       </div>

@@ -1,4 +1,3 @@
-import { engine } from "../engine";
 import type { AudioDevice, Param } from "./types";
 import {
   generateReverbIrData,
@@ -11,7 +10,7 @@ import {
   type ReverbIrWorkerResponse,
 } from "./reverbIr";
 
-const PARAMS: Param[] = [
+export const REVERB_PARAMS: readonly Param[] = [
   { id: "preset", label: "Preset", min: 0, max: 2, default: 1, scale: "linear" },
   { id: "size", label: "Size", min: 0.2, max: 3.0, default: 1.0, scale: "linear", unit: "s" },
   { id: "mix", label: "Mix", min: 0, max: 1, default: 0.3, scale: "linear" },
@@ -111,9 +110,7 @@ function makeNeutralImpulse(ctx: BaseAudioContext): AudioBuffer {
   return buffer;
 }
 
-export function createReverb(ctxOverride?: BaseAudioContext): AudioDevice {
-  const ctx = ctxOverride ?? engine.ctx;
-  if (!ctx) throw new Error("engine not ready");
+export function createReverb(ctx: BaseAudioContext): AudioDevice {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
@@ -129,7 +126,7 @@ export function createReverb(ctxOverride?: BaseAudioContext): AudioDevice {
   wet.connect(output);
 
   const values: Record<string, number> = {};
-  for (const param of PARAMS) values[param.id] = param.default;
+  for (const param of REVERB_PARAMS) values[param.id] = param.default;
   let bypassed = false;
   let disposed = false;
   let impulseRevision = 0;
@@ -190,7 +187,7 @@ export function createReverb(ctxOverride?: BaseAudioContext): AudioDevice {
     kind: "reverb",
     input,
     output,
-    params: PARAMS,
+    params: [...REVERB_PARAMS],
     set: (id, value) => {
       if (disposed || values[id] === value) return;
       values[id] = value;

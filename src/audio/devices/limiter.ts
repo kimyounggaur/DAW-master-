@@ -1,13 +1,10 @@
-import { engine } from "../engine";
 import type { AudioDevice, Param } from "./types";
 
-const PARAMS: Param[] = [
+export const LIMITER_PARAMS: readonly Param[] = [
   { id: "threshold", label: "Threshold", min: -24, max: 0, default: -1, scale: "linear", unit: "dB" },
 ];
 
-export function createLimiter(ctxOverride?: BaseAudioContext): AudioDevice {
-  const ctx = (ctxOverride ?? engine.ctx) as AudioContext;
-  if (!ctx) throw new Error("engine not ready");
+export function createLimiter(ctx: BaseAudioContext): AudioDevice {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
@@ -27,7 +24,7 @@ export function createLimiter(ctxOverride?: BaseAudioContext): AudioDevice {
   dry.connect(output);
 
   const values: Record<string, number> = {};
-  for (const p of PARAMS) values[p.id] = p.default;
+  for (const p of LIMITER_PARAMS) values[p.id] = p.default;
 
   const apply = (immediate: boolean) => {
     const value = values.threshold ?? -1;
@@ -40,7 +37,7 @@ export function createLimiter(ctxOverride?: BaseAudioContext): AudioDevice {
     kind: "limiter",
     input,
     output,
-    params: PARAMS,
+    params: [...LIMITER_PARAMS],
     set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {

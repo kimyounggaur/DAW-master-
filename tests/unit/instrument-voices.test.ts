@@ -66,7 +66,7 @@ describe("instrument voice lifecycle", () => {
 
   it("shapes synth velocity and releases only the oldest held matching pitch", () => {
     const gains = captureGainNodes(context);
-    const synth = createSimpleSynth("synth-track");
+    const synth = createSimpleSynth(context.asAudioContext(), "synth-track");
     disposables.push(synth);
 
     synth.noteOn(60, 0.5, 0);
@@ -104,7 +104,7 @@ describe("instrument voice lifecycle", () => {
 
   it("steals the oldest synth voice with an 8ms fade", () => {
     const gains = captureGainNodes(context);
-    const synth = createSimpleSynth("synth-track");
+    const synth = createSimpleSynth(context.asAudioContext(), "synth-track");
     disposables.push(synth);
 
     for (let voice = 0; voice < 17; voice += 1) {
@@ -143,7 +143,7 @@ describe("instrument voice lifecycle", () => {
       });
       return oscillator;
     };
-    const synth = createSimpleSynth("synth-track");
+    const synth = createSimpleSynth(context.asAudioContext(), "synth-track");
     disposables.push(synth);
 
     expect(() => synth.noteOn(60, 1, 1)).toThrow("cannot start");
@@ -161,7 +161,7 @@ describe("instrument voice lifecycle", () => {
 
   it("registers a loaded drum source with a dedicated smoothed gain", () => {
     const gains = captureGainNodes(context);
-    const sampler = createDrumSampler("drum-track");
+    const sampler = createDrumSampler(context.asAudioContext(), "drum-track");
     disposables.push(sampler);
     const buffer = context.createBuffer(1, 4_800, context.sampleRate);
     const firstVoice = sampler.voices[0];
@@ -200,7 +200,7 @@ describe("instrument voice lifecycle", () => {
       });
       return source;
     };
-    const sampler = createDrumSampler("drum-track");
+    const sampler = createDrumSampler(context.asAudioContext(), "drum-track");
     disposables.push(sampler);
     const firstVoice = sampler.voices[0];
     if (!firstVoice) throw new Error("drum fixture has no first voice");
@@ -226,7 +226,7 @@ describe("instrument voice lifecycle", () => {
       });
       return oscillator;
     };
-    const sampler = createDrumSampler("drum-track");
+    const sampler = createDrumSampler(context.asAudioContext(), "drum-track");
     disposables.push(sampler);
 
     expect(() => sampler.trigger(0, 1, 0)).toThrow("cannot stop");
@@ -241,7 +241,7 @@ describe("instrument voice lifecycle", () => {
 
   it("registers oscillator and noise fallback drums and disposes them smoothly", () => {
     const gains = captureGainNodes(context);
-    const sampler = createDrumSampler("drum-track");
+    const sampler = createDrumSampler(context.asAudioContext(), "drum-track");
     disposables.push(sampler);
 
     sampler.trigger(0, 1, 0);

@@ -1,7 +1,7 @@
 import { Power, X } from "lucide-react";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
-import { DEVICE_KINDS, DEVICE_LABELS, createDevice } from "@/audio/devices/registry";
+import { DEVICE_KINDS, DEVICE_LABELS, getDeviceParams } from "@/audio/devices/registry";
 import { Knob } from "@/ui/common/Knob";
 import s from "./DeviceChain.module.css";
 
@@ -30,10 +30,7 @@ export function DeviceChain() {
           <div className={s.empty}>이펙트가 없습니다. 아래에서 추가하세요.</div>
         )}
         {track.devices.map((d) => {
-          // create a temporary device just to fetch param schemas without mounting
-          const proto = createDevice(d.kind);
-          const params = proto?.params ?? [];
-          proto?.dispose();
+          const params = getDeviceParams(d.kind);
           return (
             <div key={d.id} className={s.card}>
               <div className={s.cardHeader}>

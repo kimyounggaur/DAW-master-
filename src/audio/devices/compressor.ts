@@ -1,7 +1,6 @@
-import { engine } from "../engine";
 import type { AudioDevice, Param } from "./types";
 
-const PARAMS: Param[] = [
+export const COMPRESSOR_PARAMS: readonly Param[] = [
   { id: "threshold", label: "Threshold", min: -60, max: 0, default: -18, scale: "linear", unit: "dB" },
   { id: "ratio", label: "Ratio", min: 1, max: 20, default: 4, scale: "linear" },
   { id: "knee", label: "Knee", min: 0, max: 40, default: 30, scale: "linear", unit: "dB" },
@@ -10,9 +9,7 @@ const PARAMS: Param[] = [
   { id: "makeup", label: "Makeup", min: 0, max: 24, default: 0, scale: "linear", unit: "dB" },
 ];
 
-export function createCompressor(ctxOverride?: BaseAudioContext): AudioDevice {
-  const ctx = (ctxOverride ?? engine.ctx) as AudioContext;
-  if (!ctx) throw new Error("engine not ready");
+export function createCompressor(ctx: BaseAudioContext): AudioDevice {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
@@ -30,7 +27,7 @@ export function createCompressor(ctxOverride?: BaseAudioContext): AudioDevice {
   dry.connect(output);
 
   const values: Record<string, number> = {};
-  for (const p of PARAMS) values[p.id] = p.default;
+  for (const p of COMPRESSOR_PARAMS) values[p.id] = p.default;
 
   const write = (param: AudioParam, value: number, immediate: boolean) => {
     if (immediate) param.value = value;
@@ -50,7 +47,7 @@ export function createCompressor(ctxOverride?: BaseAudioContext): AudioDevice {
     kind: "compressor",
     input,
     output,
-    params: PARAMS,
+    params: [...COMPRESSOR_PARAMS],
     set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {

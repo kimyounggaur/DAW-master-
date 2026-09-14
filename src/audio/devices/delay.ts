@@ -1,18 +1,18 @@
-import { engine } from "../engine";
 import { useProjectStore } from "@/state/projectStore";
-import type { AudioDevice, Param } from "./types";
+import type { AudioDevice, AudioDeviceFactoryOptions, Param } from "./types";
 import { beatsToSeconds } from "@/model/time";
 
-const PARAMS: Param[] = [
+export const DELAY_PARAMS: readonly Param[] = [
   { id: "timeMs", label: "Time", min: 1, max: 2000, default: 250, scale: "linear", unit: "ms" },
   { id: "sync", label: "Sync", min: 0, max: 3, default: 0, scale: "linear" }, // 0=off, 1=1/4, 2=1/8, 3=1/16
   { id: "feedback", label: "Feedback", min: 0, max: 0.95, default: 0.4, scale: "linear" },
   { id: "mix", label: "Mix", min: 0, max: 1, default: 0.3, scale: "linear" },
 ];
 
-export function createDelay(ctxOverride?: BaseAudioContext): AudioDevice {
-  const ctx = (ctxOverride ?? engine.ctx) as AudioContext;
-  if (!ctx) throw new Error("engine not ready");
+export function createDelay(
+  ctx: BaseAudioContext,
+  options: AudioDeviceFactoryOptions = {},
+): AudioDevice {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
@@ -29,7 +29,7 @@ export function createDelay(ctxOverride?: BaseAudioContext): AudioDevice {
   wet.connect(output);
 
   const values: Record<string, number> = {};
-  for (const p of PARAMS) values[p.id] = p.default;
+  for (const p of DELAY_PARAMS) values[p.id] = p.default;
   let bypassed = false;
 
   const write = (param: AudioParam, value: number, immediate: boolean) => {
@@ -41,13 +41,16 @@ export function createDelay(ctxOverride?: BaseAudioContext): AudioDevice {
     write(dry.gain, bypassed ? 1 : 1 - mix, immediate);
     write(wet.gain, bypassed ? 0 : mix, immediate);
   };
+  let observedBpm =
+    typeof options.bpm === "number" && Number.isFinite(options.bpm)
+      ? options.bpm
+      : useProjectStore.getState().project.meta.bpm;
   const apply = (immediate: boolean) => {
     const sync = Math.round(values.sync ?? 0);
     let time = (values.timeMs ?? 250) / 1000;
     if (sync > 0) {
-      const bpm = useProjectStore.getState().project.meta.bpm;
       const beats = sync === 1 ? 1 : sync === 2 ? 0.5 : 0.25;
-      time = beatsToSeconds(beats, bpm);
+      time = beatsToSeconds(beats, observedBpm);
     }
     write(delay.delayTime, Math.max(0.001, time), immediate);
     write(fb.gain, values.feedback ?? 0.4, immediate);
@@ -55,19 +58,22 @@ export function createDelay(ctxOverride?: BaseAudioContext): AudioDevice {
   };
   apply(true);
 
-  let observedBpm = useProjectStore.getState().project.meta.bpm;
-  const unsubProject = useProjectStore.subscribe((state) => {
-    const nextBpm = state.project.meta.bpm;
-    if (nextBpm === observedBpm) return;
-    observedBpm = nextBpm;
-    if (Math.round(values.sync ?? 0) > 0) apply(false);
-  });
+  const followProjectTempo =
+    options.followProjectTempo ?? options.bpm === undefined;
+  const unsubProject = followProjectTempo
+    ? useProjectStore.subscribe((state) => {
+        const nextBpm = state.project.meta.bpm;
+        if (nextBpm === observedBpm) return;
+        observedBpm = nextBpm;
+        if (Math.round(values.sync ?? 0) > 0) apply(false);
+      })
+    : () => undefined;
 
   return {
     kind: "delay",
     input,
     output,
-    params: PARAMS,
+    params: [...DELAY_PARAMS],
     set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {

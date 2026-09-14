@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ExportDialog } from "./common/ExportDialog";
 import { ShortcutHelp } from "./common/ShortcutHelp";
 import { Onboarding } from "./onboarding/Onboarding";
@@ -19,20 +19,13 @@ import { subscribeDeviceSync } from "@/audio/devices/chain";
 import { startAutosave, loadLatestProject } from "@/storage/autosave";
 import { loadSampleMetadata } from "@/storage/opfs";
 import { subscribePositionDiscontinuity } from "@/audio/positionBus";
-import {
-  cleanupPlayback,
-  handlePlaybackDiscontinuity,
-} from "@/audio/playbackLifecycle";
+import { cleanupPlayback, handlePlaybackDiscontinuity } from "@/audio/playbackLifecycle";
 import { subscribeTrackLifecycle } from "@/audio/tracks/lifecycle";
 import { installLauncherController } from "@/audio/launcherController";
 import { installSamplePrefetch } from "@/audio/samplePrefetch";
 import { subscribeAudioClipEditLifecycle } from "@/audio/clipEditLifecycle";
 import { setMeterBusActive } from "@/audio/meterBus";
-import {
-  installPerfOverlay,
-  isPerfOverlayEnabled,
-  recordRender,
-} from "@/lib/perf";
+import { installPerfOverlay, isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import { installGlobalShortcuts } from "./shortcuts";
 import s from "./App.module.css";
 
@@ -46,17 +39,7 @@ export function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
 
-  useEffect(() => {
-    const stopPerfOverlay = installPerfOverlay();
-    const btn = document.getElementById("export-btn");
-    if (!btn) return stopPerfOverlay;
-    const onClick = () => setExportOpen(true);
-    btn.addEventListener("click", onClick);
-    return () => {
-      btn.removeEventListener("click", onClick);
-      stopPerfOverlay();
-    };
-  }, []);
+  useEffect(() => installPerfOverlay(), []);
 
   useEffect(() => {
     const unsubTransport = subscribePositionDiscontinuity((event) =>
@@ -116,16 +99,14 @@ export function App() {
     });
   }, []);
 
-  const toastClass =
-    toast?.kind === "error" ? s.error : toast?.kind === "success" ? s.success : "";
+  const toastClass = toast?.kind === "error" ? s.error : toast?.kind === "success" ? s.success : "";
+  const openExport = useCallback(() => setExportOpen(true), []);
+  const closeExport = useCallback(() => setExportOpen(false), []);
 
   return (
-    <div
-      className={s.root}
-      style={{ ["--bottom-h" as string]: bottomVisible ? "240px" : "32px" }}
-    >
+    <div className={s.root} style={{ ["--bottom-h" as string]: bottomVisible ? "240px" : "32px" }}>
       <div className={s.topbar}>
-        <TopBar />
+        <TopBar onExport={openExport} />
       </div>
       <div className={s.left}>
         <LeftBrowser />
@@ -140,7 +121,7 @@ export function App() {
         <BottomPanel />
       </div>
       {toast && <div className={`${s.toast} ${toastClass}`}>{toast.message}</div>}
-      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
+      <ExportDialog open={exportOpen} onClose={closeExport} />
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
       <Onboarding />
     </div>

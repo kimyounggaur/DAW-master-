@@ -1,7 +1,6 @@
-import { engine } from "../engine";
 import type { AudioDevice, Param } from "./types";
 
-const PARAMS: Param[] = [
+export const EQ3_PARAMS: readonly Param[] = [
   { id: "lowFreq", label: "Low Freq", min: 40, max: 250, default: 80, scale: "log", unit: "Hz" },
   { id: "lowGain", label: "Low", min: -18, max: 18, default: 0, scale: "linear", unit: "dB" },
   { id: "midFreq", label: "Mid Freq", min: 250, max: 5000, default: 1000, scale: "log", unit: "Hz" },
@@ -11,9 +10,7 @@ const PARAMS: Param[] = [
   { id: "highGain", label: "High", min: -18, max: 18, default: 0, scale: "linear", unit: "dB" },
 ];
 
-export function createEq3(ctxOverride?: BaseAudioContext): AudioDevice {
-  const ctx = (ctxOverride ?? engine.ctx) as AudioContext;
-  if (!ctx) throw new Error("engine not ready");
+export function createEq3(ctx: BaseAudioContext): AudioDevice {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
@@ -36,7 +33,7 @@ export function createEq3(ctxOverride?: BaseAudioContext): AudioDevice {
   dry.connect(output);
 
   const values: Record<string, number> = {};
-  for (const p of PARAMS) values[p.id] = p.default;
+  for (const p of EQ3_PARAMS) values[p.id] = p.default;
 
   const write = (param: AudioParam, value: number, immediate: boolean) => {
     if (immediate) param.value = value;
@@ -57,7 +54,7 @@ export function createEq3(ctxOverride?: BaseAudioContext): AudioDevice {
     kind: "eq3",
     input,
     output,
-    params: PARAMS,
+    params: [...EQ3_PARAMS],
     set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
