@@ -5,6 +5,7 @@ import { useTransportStore } from "@/state/transportStore";
 import { useLauncherStore } from "@/state/launcherStore";
 import { getOrCreateInstrument } from "./instruments/hosting";
 import { getOrCreateTrackNode } from "./tracks/trackGraph";
+import { beatsToSeconds } from "@/model/time";
 
 type Cleanup = () => void;
 
@@ -156,6 +157,7 @@ function scheduleAudioEvent(
 ) {
   const ctx = engine.ctx;
   if (!ctx) return;
+  const bpm = useProjectStore.getState().project.meta.bpm;
   const node = getOrCreateTrackNode(trackId);
   if (!node) return;
   const key = k({ clipId: clip.id, beatKey: clip.startBeat * 1000, source });
@@ -170,7 +172,11 @@ function scheduleAudioEvent(
       gain.gain.value = Math.pow(10, clip.gainDb / 20);
       src.connect(gain).connect(node.input);
       const when = beatToCtxTime(clip.startBeat);
-      src.start(when, clip.offsetBeats);
+      src.start(
+        when,
+        beatsToSeconds(clip.offsetBeats, bpm),
+        beatsToSeconds(clip.lengthBeats, bpm),
+      );
       audioSources.set(clip.id, src);
       scheduledKeys.add(key);
       src.onended = () => {

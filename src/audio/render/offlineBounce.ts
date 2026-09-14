@@ -118,7 +118,7 @@ async function scheduleOfflineClip(
   } else if (clip.type === "midi") {
     scheduleMidiOffline(ctx, clip as MidiClip, node, bpm, start);
   } else if (clip.type === "audio") {
-    await scheduleAudioOffline(ctx, clip as AudioClip, node, start);
+    await scheduleAudioOffline(ctx, clip as AudioClip, node, start, bpm);
   }
 }
 
@@ -237,6 +237,7 @@ async function scheduleAudioOffline(
   clip: AudioClip,
   node: OfflineTrack,
   startSec: number,
+  bpm: number,
 ) {
   if (!clip.sampleId) return;
   const buf = await getDecodedSample(clip.sampleId);
@@ -247,5 +248,9 @@ async function scheduleAudioOffline(
   const gain = ctx.createGain();
   gain.gain.value = Math.pow(10, clip.gainDb / 20);
   src.connect(gain).connect(node.input);
-  src.start(startSec, clip.offsetBeats);
+  src.start(
+    startSec,
+    beatsToSeconds(clip.offsetBeats, bpm),
+    beatsToSeconds(clip.lengthBeats, bpm),
+  );
 }
