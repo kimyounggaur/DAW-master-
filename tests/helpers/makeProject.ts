@@ -210,7 +210,7 @@ export function makeProject(options: MakeProjectOptions = {}): Project {
 
   return {
     id: options.id ?? "project-1",
-    version: 1,
+    version: 2,
     meta: {
       title: options.title ?? "Test Project",
       bpm: options.bpm ?? 120,

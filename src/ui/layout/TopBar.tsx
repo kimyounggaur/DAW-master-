@@ -7,6 +7,7 @@ import { beatsToBarPos } from "@/model/time";
 import { engine } from "@/audio/engine";
 import { getPositionBeats, seek, subscribePosition } from "@/audio/positionBus";
 import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
+import { FileMenu } from "@/ui/common/FileMenu";
 import s from "./TopBar.module.css";
 
 const PERF_ENABLED = isPerfOverlayEnabled();
@@ -76,6 +77,7 @@ export function TopBar({ onExport }: TopBarProps) {
     <div className={s.bar}>
       <div className={s.left}>
         <span className={s.logo}>FlowDAW</span>
+        <FileMenu />
         <input
           className={s.title}
           value={title}

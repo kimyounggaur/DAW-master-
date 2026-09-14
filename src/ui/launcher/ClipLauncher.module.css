@@ -67,6 +67,20 @@
   outline: 2px dashed var(--accent-2);
   outline-offset: -2px;
 }
+.cell.missing {
+  border-color: var(--danger);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0,
+    transparent 6px,
+    color-mix(in srgb, var(--danger) 22%, transparent) 6px,
+    color-mix(in srgb, var(--danger) 22%, transparent) 10px
+  );
+}
+.missingIcon {
+  flex: 0 0 auto;
+  color: var(--danger);
+}
 .cellName {
   font-size: 10px;
   flex: 1;

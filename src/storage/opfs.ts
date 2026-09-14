@@ -98,6 +98,19 @@ export async function getSample(id: string): Promise<Blob | null> {
   }
 }
 
+/** Check OPFS presence without materializing the file Blob. */
+export async function hasSample(id: string): Promise<boolean> {
+  if (!id) return false;
+  try {
+    const dir = await ensureDir();
+    if (!dir) return false;
+    await dir.getFileHandle(id, { create: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read a decoded sample without entering the asynchronous storage path.
  * Scheduling code uses this at the lookahead boundary so a cache miss cannot

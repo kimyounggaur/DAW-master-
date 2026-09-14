@@ -171,7 +171,7 @@ function emptyProject(): Project {
   };
   return {
     id: newId(),
-    version: 1,
+    version: 2,
     meta,
     tracks: [createMetronomeTrack(), createMaster()],
     clips: {},

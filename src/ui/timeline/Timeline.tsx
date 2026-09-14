@@ -12,6 +12,7 @@ import { engine } from "@/audio/engine";
 import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
 import { secondsToBeats, snapBeat } from "@/model/time";
 import { useHistoryStore } from "@/state/historyStore";
+import { useMissingSamplesStore } from "@/state/missingSamplesStore";
 import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import type { Project } from "@/model/project";
 import type { TrackType } from "@/model/track";
@@ -54,6 +55,8 @@ export function Timeline() {
         getPositionBeats,
         subscribePosition,
         getSelectedClipIds: () => useUiStore.getState().selectedClipIds,
+        getMissingSampleIds: () =>
+          useMissingSamplesStore.getState().missingSampleIds,
         getLoop: () => useTransportStore.getState().loop,
       },
     );
@@ -81,6 +84,13 @@ export function Timeline() {
         tc.invalidateContent();
       }
     });
+    const unsubMissingSamples = useMissingSamplesStore.subscribe(
+      (state, previous) => {
+        if (state.missingSampleIds !== previous.missingSampleIds) {
+          tc.invalidateContent();
+        }
+      },
+    );
 
     const ro = new ResizeObserver(() => tc.resize());
     if (containerRef.current) ro.observe(containerRef.current);
@@ -108,6 +118,7 @@ export function Timeline() {
       ro.disconnect();
       unsubProject();
       unsubUi();
+      unsubMissingSamples();
     };
   }, []);
 

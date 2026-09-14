@@ -1,5 +1,7 @@
 import type { Project } from "@/model/project";
+import { migrateWithReport } from "@/model/migrations";
 import { useProjectStore } from "@/state/projectStore";
+import { useRecoveryNoticeStore } from "@/state/recoveryNoticeStore";
 import { useUiStore } from "@/state/uiStore";
 import {
   getLatestProject,
@@ -128,12 +130,26 @@ export async function loadLatestProject(): Promise<boolean> {
     const projectId = new URLSearchParams(location.search).get("p");
     const project = projectId ? await getProject(projectId) : await getLatestProject();
     if (!project) return false;
-    useProjectStore.getState().loadProject(project);
+    const migration = migrateWithReport(project);
+    useProjectStore.getState().loadProject(migration.project);
+    useRecoveryNoticeStore.getState().setMigrationIssues(migration.issues);
     useUiStore.getState().setSaveState("idle");
-    await loadRevisionTimestamp(project.id);
+    if (migration.recovered) {
+      useUiStore.getState().showToast(
+        `프로젝트를 복구했습니다. ${migration.issues.length}개 항목을 건너뛰었습니다.`,
+        "error",
+      );
+    }
+    await loadRevisionTimestamp(migration.project.id);
     return true;
   } catch (error) {
     console.warn("loadLatestProject failed", error);
+    useUiStore.getState().showToast(
+      error instanceof Error
+        ? `저장된 프로젝트를 복구하지 못했습니다: ${error.message}`
+        : "저장된 프로젝트를 복구하지 못했습니다.",
+      "error",
+    );
     return false;
   }
 }

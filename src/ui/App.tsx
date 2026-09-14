@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ExportDialog } from "./common/ExportDialog";
+import { ProjectFileOverlay } from "./common/ProjectFileOverlay";
+import { RecoveryNotices } from "./common/RecoveryNotices";
 import { ShortcutHelp } from "./common/ShortcutHelp";
 import { Onboarding } from "./onboarding/Onboarding";
 import { TopBar } from "./layout/TopBar";
@@ -17,6 +19,11 @@ import { installClipScheduler } from "@/audio/clipScheduler";
 import { ensureAllInstruments } from "@/audio/instruments/hosting";
 import { subscribeDeviceSync } from "@/audio/devices/chain";
 import { startAutosave, loadLatestProject } from "@/storage/autosave";
+import {
+  installProjectFileSession,
+  markCurrentProjectFileClean,
+} from "@/storage/projectFileSession";
+import { installRecoverySessionController } from "@/storage/recoverySessionController";
 import { loadSampleMetadata } from "@/storage/opfs";
 import { subscribePositionDiscontinuity } from "@/audio/positionBus";
 import { cleanupPlayback, handlePlaybackDiscontinuity } from "@/audio/playbackLifecycle";
@@ -48,12 +55,18 @@ export function App() {
     const unsubTrackLifecycle = subscribeTrackLifecycle();
     const stopLauncherController = installLauncherController();
     const stopSamplePrefetch = installSamplePrefetch();
+    const stopProjectFileSession = installProjectFileSession();
     const unsubAudioClipEdits = subscribeAudioClipEditLifecycle();
     void loadSampleMetadata();
     let disposed = false;
     let stopAutosave: (() => void) | null = null;
-    void loadLatestProject().then(() => {
-      if (!disposed) stopAutosave = startAutosave();
+    let stopRecoverySession: (() => void) | null = null;
+    void loadLatestProject().then((loaded) => {
+      if (!disposed) {
+        if (loaded) markCurrentProjectFileClean();
+        stopAutosave = startAutosave();
+        stopRecoverySession = installRecoverySessionController();
+      }
     });
     let stop: (() => void) | null = null;
     let stopMetronome: (() => void) | null = null;
@@ -74,6 +87,7 @@ export function App() {
       unsubTrackLifecycle();
       stopLauncherController();
       stopSamplePrefetch();
+      stopProjectFileSession();
       unsubAudioClipEdits();
       if (stop) stop();
       else stopTransportClock();
@@ -84,6 +98,7 @@ export function App() {
       stopDevices();
       stopClipScheduler?.();
       stopAutosave?.();
+      stopRecoverySession?.();
     };
   }, []);
 
@@ -121,6 +136,8 @@ export function App() {
         <BottomPanel />
       </div>
       {toast && <div className={`${s.toast} ${toastClass}`}>{toast.message}</div>}
+      <RecoveryNotices />
+      <ProjectFileOverlay />
       <ExportDialog open={exportOpen} onClose={closeExport} />
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
       <Onboarding />

@@ -1,0 +1,137 @@
+.root {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.trigger {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-1);
+}
+
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  border-color: var(--border);
+  background: var(--bg-2);
+  color: var(--fg-0);
+}
+
+.dirtyDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  z-index: 600;
+  display: flex;
+  width: min(330px, calc(100vw - var(--space-4)));
+  max-height: min(560px, calc(100vh - 70px));
+  flex-direction: column;
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  box-shadow: 0 16px 42px color-mix(in srgb, var(--bg-0) 82%, transparent);
+}
+
+.menu > button {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  min-height: 36px;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-color: transparent;
+  text-align: left;
+}
+
+.menu > button:hover,
+.menu > button:focus-visible {
+  border-color: var(--border);
+  background: var(--bg-2);
+}
+
+.menu button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.menu kbd {
+  color: var(--fg-2);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+}
+
+.separator {
+  height: 1px;
+  flex: 0 0 auto;
+  margin: var(--space-2) 0;
+  background: var(--border);
+}
+
+.sectionLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  color: var(--fg-2);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.menu > button.recentItem {
+  grid-template-columns: 1fr;
+  gap: 2px;
+  min-height: 48px;
+}
+
+.recentTitle {
+  overflow: hidden;
+  color: var(--fg-0);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recentMeta,
+.empty {
+  color: var(--fg-2);
+  font-size: 11px;
+}
+
+.empty {
+  padding: var(--space-3) var(--space-2);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

@@ -1,0 +1,126 @@
+.notice {
+  position: fixed;
+  top: 54px;
+  left: 50%;
+  z-index: 450;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: min(680px, calc(100vw - var(--space-5)));
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--accent-2);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-2) 12%, var(--bg-1));
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--bg-0) 72%, transparent);
+  transform: translateX(-50%);
+}
+
+.notice.warning {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-1));
+}
+
+.notice button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+}
+
+.dropOverlay,
+.operationBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg-0) 72%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.dropOverlay {
+  align-content: center;
+  gap: var(--space-2);
+  border: 3px dashed var(--accent);
+  color: var(--fg-1);
+  pointer-events: none;
+  text-align: center;
+}
+
+.dropOverlay svg,
+.dropOverlay strong {
+  color: var(--accent);
+}
+
+.dropOverlay strong {
+  font-size: 20px;
+}
+
+.operationDialog {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: min(520px, calc(100vw - var(--space-5)));
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  box-shadow: 0 20px 60px color-mix(in srgb, var(--bg-0) 84%, transparent);
+}
+
+.operationCopy h2,
+.operationCopy p {
+  margin: 0;
+}
+
+.operationCopy h2 {
+  font-size: 15px;
+}
+
+.operationCopy p {
+  margin-top: 2px;
+  color: var(--fg-2);
+  font-size: 11px;
+}
+
+.percent {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.operationDialog progress {
+  width: 100%;
+  height: 9px;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  accent-color: var(--accent);
+  background: var(--bg-3);
+}
+
+.operationDialog progress::-webkit-progress-bar {
+  background: var(--bg-3);
+}
+
+.operationDialog progress::-webkit-progress-value,
+.operationDialog progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.cancel {
+  grid-column: 1 / -1;
+  justify-self: end;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dropOverlay,
+  .operationBackdrop {
+    backdrop-filter: none;
+  }
+}

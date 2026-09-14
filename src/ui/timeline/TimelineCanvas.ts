@@ -6,6 +6,10 @@ import { buildLayout, HEADER_W, RULER_H, beatToX, xToBeat, getTrackAtY } from ".
 import { beatsToBarPos } from "@/model/time";
 import { getPeaksSync, onPeaksReady, preloadPeaks } from "@/storage/peakCache";
 import { getVisibleWaveformRange, waveformCanvasCache } from "./waveformCanvasCache";
+import {
+  drawMissingSampleOverlay,
+  MISSING_SAMPLE_LABEL,
+} from "./missingSampleDrawing";
 
 export interface TimelineDeps {
   getProject: () => Project;
@@ -16,6 +20,7 @@ export interface TimelineDeps {
   getPositionBeats: () => number;
   subscribePosition: (listener: (beat: number) => void) => () => void;
   getSelectedClipIds: () => ReadonlySet<string>;
+  getMissingSampleIds?: () => ReadonlySet<string>;
   getLoop: () => { enabled: boolean; startBeat: number; endBeat: number };
 }
 
@@ -249,7 +254,10 @@ export class TimelineCanvas {
     const scrollX = this.deps.getScrollX();
     const scrollY = this.deps.getScrollY();
     const selectedClipIds = this.deps.getSelectedClipIds();
+    const missingSampleIds = this.deps.getMissingSampleIds?.() ?? EMPTY_IDS;
     const accent2 = readCssVar("--accent-2", "#2dd4bf");
+    const danger = readCssVar("--danger", "#ef4444");
+    const foreground = readCssVar("--fg-0", "#f4f6fb");
 
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     ctx.save();
@@ -275,6 +283,9 @@ export class TimelineCanvas {
           accent2,
           project.meta.bpm,
           this.dimmedClipIds.has(clip.id),
+          clip.type === "audio" && missingSampleIds.has(clip.sampleId),
+          danger,
+          foreground,
         );
       }
     }
@@ -386,6 +397,8 @@ function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
+const EMPTY_IDS = new Set<string>();
+
 function get2dContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2d context unavailable");
@@ -467,6 +480,9 @@ function drawClip(
   selectionColor: string,
   bpm: number,
   dimmed: boolean,
+  missingSample: boolean,
+  dangerColor: string,
+  foregroundColor: string,
 ): void {
   const x0 = beatToX(clip.startBeat, zoomX, scrollX);
   const x1 = beatToX(clip.startBeat + clip.lengthBeats, zoomX, scrollX);
@@ -491,21 +507,28 @@ function drawClip(
   ctx.strokeRect(x0 + 0.5, y + 0.5, width - 1, height - 1);
   ctx.fillStyle = track.color;
   ctx.fillRect(x0, y, width, 12);
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = foregroundColor;
   ctx.font = "10px Inter, system-ui";
   ctx.textBaseline = "middle";
   ctx.fillText(clip.name, x0 + 4, y + 6);
 
-  if (clip.type === "audio") {
+  if (clip.type === "audio" && missingSample) {
+    drawMissingSampleOverlay(
+      ctx,
+      { x: x0, y: y + 12, width, height: height - 12 },
+      dangerColor,
+      foregroundColor,
+    );
+  } else if (clip.type === "audio") {
     drawAudioWaveform(ctx, clip, x0, y + 14, width, height - 18, zoomX, bpm);
   } else if (clip.type === "midi") {
     drawMidiNotes(ctx, clip, x0, y + 14, width, height - 18);
   } else {
     drawPatternDots(ctx, clip, x0, y + 14, width, height - 18);
   }
-  ctx.fillStyle = "rgba(255,255,255,0.4)";
+  ctx.fillStyle = missingSample ? dangerColor : "rgba(255,255,255,0.4)";
   ctx.font = "9px Inter, system-ui";
-  ctx.fillText(clip.type, x0 + 4, y + height - 8);
+  ctx.fillText(missingSample ? MISSING_SAMPLE_LABEL : clip.type, x0 + 4, y + height - 8);
   ctx.restore();
 }
 

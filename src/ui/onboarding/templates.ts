@@ -220,7 +220,7 @@ function baseProject(meta: TemplateMeta, tracks: Track[], clips: Record<string, 
   const now = Date.now();
   return {
     id: newId(),
-    version: 1,
+    version: 2,
     meta: {
       title: meta.name,
       bpm: meta.bpm,

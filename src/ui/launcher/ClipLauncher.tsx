@@ -2,6 +2,8 @@ import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { useLauncherStore } from "@/state/launcherStore";
 import { newId } from "@/lib/id";
+import { AlertTriangle } from "lucide-react";
+import { useMissingSamplesStore } from "@/state/missingSamplesStore";
 import s from "./ClipLauncher.module.css";
 
 export function ClipLauncher() {
@@ -15,6 +17,7 @@ export function ClipLauncher() {
   const pending = useLauncherStore((st) => st.pending);
   const queueLaunch = useLauncherStore((st) => st.queueLaunch);
   const queueStopAll = useLauncherStore((st) => st.queueStopAll);
+  const missingSampleIds = useMissingSamplesStore((state) => state.missingSampleIds);
   const beatsPerBar = timeSig[0];
 
   const launchScene = (sceneIndex: number): void => {
@@ -79,14 +82,35 @@ export function ClipLauncher() {
               const clip = clipId ? clips[clipId] : null;
               const isPlaying = active[t.id]?.clipId === clipId && clipId != null;
               const isPending = pending[t.id]?.clipId === clipId && clipId != null;
+              const isMissing =
+                clip?.type === "audio" && missingSampleIds.has(clip.sampleId);
               return (
                 <div
                   key={t.id + "-" + sIdx}
-                  className={`${s.cell} ${clip ? s.filled : ""} ${isPlaying ? s.playing : ""} ${isPending ? s.pending : ""}`}
+                  className={`${s.cell} ${clip ? s.filled : ""} ${isPlaying ? s.playing : ""} ${isPending ? s.pending : ""} ${isMissing ? s.missing : ""}`}
                   onClick={(ev) => onSlotClick(t.id, sIdx, ev)}
-                  title={clip ? `${clip.name} (Ctrl+클릭: 즉시)` : "비어있음 (클릭으로 생성)"}
+                  title={
+                    isMissing
+                      ? `${clip.name} — 샘플 없음`
+                      : clip
+                        ? `${clip.name} (Ctrl+클릭: 즉시)`
+                        : "비어있음 (클릭으로 생성)"
+                  }
                 >
-                  {clip ? <span className={s.cellName}>{clip.name}</span> : <span className={s.empty}>+</span>}
+                  {clip ? (
+                    <>
+                      <span className={s.cellName}>{clip.name}</span>
+                      {isMissing ? (
+                        <AlertTriangle
+                          className={s.missingIcon}
+                          size={14}
+                          aria-label="샘플 없음"
+                        />
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className={s.empty}>+</span>
+                  )}
                 </div>
               );
             })}

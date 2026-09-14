@@ -27,7 +27,7 @@ export interface ProjectMeta {
 
 export interface Project {
   id: string;
-  version: 1;
+  version: 2;
   meta: ProjectMeta;
   tracks: Track[];
   clips: Record<string, Clip>;

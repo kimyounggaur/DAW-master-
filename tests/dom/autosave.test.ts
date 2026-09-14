@@ -11,8 +11,13 @@ const db = vi.hoisted(() => ({
 
 vi.mock("@/storage/indexeddb", () => db);
 
-import { AUTOSAVE_DEBOUNCE_MS, startAutosave } from "@/storage/autosave";
+import {
+  AUTOSAVE_DEBOUNCE_MS,
+  loadLatestProject,
+  startAutosave,
+} from "@/storage/autosave";
 import { useProjectStore } from "@/state/projectStore";
+import { useRecoveryNoticeStore } from "@/state/recoveryNoticeStore";
 import { useUiStore } from "@/state/uiStore";
 
 describe("autosave", () => {
@@ -29,6 +34,7 @@ describe("autosave", () => {
     db.pushRevision.mockReset().mockResolvedValue(undefined);
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     useUiStore.setState({ saveState: "idle", toast: null });
+    useRecoveryNoticeStore.setState({ migrationIssues: [], recoveryCandidate: null });
   });
 
   afterEach(() => {
@@ -90,5 +96,33 @@ describe("autosave", () => {
 
     expect(useUiStore.getState().saveState).toBe("error");
     expect(useUiStore.getState().toast?.kind).toBe("error");
+  });
+
+  it("migrates legacy IndexedDB projects before loading them", async () => {
+    const legacy = { ...makeProject({ id: "legacy" }), version: 1 };
+    db.getLatestProject.mockResolvedValue(legacy);
+
+    await expect(loadLatestProject()).resolves.toBe(true);
+
+    expect(useProjectStore.getState().project.version).toBe(2);
+    expect(useProjectStore.getState().project.id).toBe("legacy");
+  });
+
+  it("publishes detailed recovery issues and reports unrecoverable projects", async () => {
+    const recoverable = makeProject({ id: "recoverable" }) as unknown as Record<string, unknown>;
+    recoverable.clips = {
+      ...(recoverable.clips as Record<string, unknown>),
+      broken: { id: "broken", type: "audio", trackId: "missing" },
+    };
+    db.getLatestProject.mockResolvedValueOnce(recoverable);
+
+    await expect(loadLatestProject()).resolves.toBe(true);
+    expect(useRecoveryNoticeStore.getState().migrationIssues).toContainEqual(
+      expect.objectContaining({ path: "clips.broken" }),
+    );
+
+    db.getLatestProject.mockResolvedValueOnce({ version: 2, tracks: [] });
+    await expect(loadLatestProject()).resolves.toBe(false);
+    expect(useUiStore.getState().toast?.message).toMatch(/복구하지 못했습니다/);
   });
 });
