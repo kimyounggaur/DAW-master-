@@ -51,7 +51,7 @@
 .cell.beatStart {
   border-left-color: var(--fg-2);
 }
-.cell.playing::after {
+.cell[data-playing="true"]::after {
   content: "";
   position: absolute;
   inset: 0;

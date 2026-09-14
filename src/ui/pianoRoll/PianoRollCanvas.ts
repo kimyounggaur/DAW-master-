@@ -8,6 +8,7 @@ export interface PianoRollDeps {
   getKey: () => { tonic: Pitch; scale: Scale };
   getZoomX: () => number; // px per beat
   getPositionBeats: () => number;
+  subscribePosition: (listener: (beat: number) => void) => () => void;
   getClipStartBeat: () => number;
   getSelectedNoteIds: () => Set<string>;
 }
@@ -44,6 +45,7 @@ export class PianoRollCanvas {
   private cssH = 0;
   private dirty = true;
   private rafId: number | null = null;
+  private unsubPosition: (() => void) | null = null;
   scrollY = NOTE_H * 32; // start view around middle (C3 area)
 
   constructor(
@@ -52,6 +54,7 @@ export class PianoRollCanvas {
   ) {
     this.ctx = canvas.getContext("2d")!;
     this.resize();
+    this.unsubPosition = this.deps.subscribePosition(() => this.invalidate());
     this.loop();
   }
 
@@ -72,6 +75,8 @@ export class PianoRollCanvas {
   destroy() {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.rafId = null;
+    this.unsubPosition?.();
+    this.unsubPosition = null;
   }
 
   hitTest(x: number, y: number): PrHit {

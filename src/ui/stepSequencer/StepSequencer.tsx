@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useProjectStore } from "@/state/projectStore";
-import { useTransportStore } from "@/state/transportStore";
+import { subscribePosition } from "@/audio/positionBus";
 import s from "./StepSequencer.module.css";
 
 interface Props {
@@ -14,7 +14,11 @@ export function StepSequencer({ clipId }: Props) {
   const setSteps = useProjectStore((st) => st.setClipSteps);
   const setSwing = useProjectStore((st) => st.setClipSwing);
   const [activeRow, setActiveRow] = useState(0);
-  const positionBeats = useTransportStore((st) => st.positionBeats);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const playingStepRef = useRef(-1);
+  const clipStartBeat = clip?.startBeat ?? 0;
+  const clipLengthBeats = clip?.lengthBeats ?? 0;
+  const clipStepCount = clip?.type === "pattern" ? clip.stepCount : 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -30,6 +34,41 @@ export function StepSequencer({ clipId }: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    const togglePlayingData = (step: number, playing: boolean): void => {
+      if (step < 0) return;
+      const cells = gridRef.current?.querySelectorAll<HTMLElement>(`[data-step="${step}"]`);
+      cells?.forEach((cell) => {
+        if (playing) cell.dataset.playing = "true";
+        else delete cell.dataset.playing;
+      });
+    };
+
+    const unsubscribe = subscribePosition((positionBeats) => {
+      const current = useProjectStore.getState().project.clips[clipId];
+      let nextStep = -1;
+      if (current?.type === "pattern") {
+        const localBeat = positionBeats - current.startBeat;
+        if (localBeat >= 0 && localBeat < current.lengthBeats) {
+          const candidate = Math.floor(localBeat / (4 / current.stepCount));
+          if (candidate < current.stepCount) nextStep = candidate;
+        }
+      }
+
+      const previousStep = playingStepRef.current;
+      if (previousStep === nextStep) return;
+      togglePlayingData(previousStep, false);
+      togglePlayingData(nextStep, true);
+      playingStepRef.current = nextStep;
+    });
+
+    return () => {
+      togglePlayingData(playingStepRef.current, false);
+      playingStepRef.current = -1;
+      unsubscribe();
+    };
+  }, [clipId, clipStartBeat, clipLengthBeats, clipStepCount]);
 
   if (!clip || clip.type !== "pattern") return null;
 
@@ -49,11 +88,6 @@ export function StepSequencer({ clipId }: Props) {
     cell.velocity = Math.max(0.05, Math.min(1, v));
     setSteps(clipId, steps);
   };
-
-  const stepDur = 4 / clip.stepCount;
-  const localBeat = positionBeats - clip.startBeat;
-  const playingStep =
-    localBeat >= 0 && localBeat < clip.lengthBeats ? Math.floor(localBeat / stepDur) : -1;
 
   const gridClass = clip.stepCount === 32 ? `${s.grid} ${s.gridWide}` : s.grid;
   const velClass = clip.stepCount === 32 ? `${s.velocityRow} ${s.velocityRowWide}` : s.velocityRow;
@@ -77,7 +111,7 @@ export function StepSequencer({ clipId }: Props) {
         </div>
         <span style={{ color: "var(--fg-2)" }}>Tab=다음 행 · 1~8=행 선택</span>
       </div>
-      <div className={gridClass}>
+      <div ref={gridRef} className={gridClass}>
         {ROW_NAMES.map((label, row) => (
           <RowRender
             key={row}
@@ -87,7 +121,6 @@ export function StepSequencer({ clipId }: Props) {
             steps={clip.steps[row] ?? []}
             stepCount={clip.stepCount}
             beatsPerStep={beatsPerStep}
-            playingStep={playingStep}
             onToggle={(step) => toggleStep(row, step)}
             onSelect={() => setActiveRow(row)}
           />
@@ -120,7 +153,6 @@ interface RowRenderProps {
   steps: import("@/model/note").Step[];
   stepCount: number;
   beatsPerStep: number;
-  playingStep: number;
   onToggle: (step: number) => void;
   onSelect: () => void;
 }
@@ -145,11 +177,10 @@ function RowRender(p: RowRenderProps) {
         const cell = p.steps[step];
         const on = !!cell?.on;
         const beatStart = step % p.beatsPerStep === 0;
-        const playing = step === p.playingStep;
-        const cn = [s.cell, on ? s.on : "", beatStart ? s.beatStart : "", playing ? s.playing : ""]
+        const cn = [s.cell, on ? s.on : "", beatStart ? s.beatStart : ""]
           .filter(Boolean)
           .join(" ");
-        return <div key={step} className={cn} onClick={() => p.onToggle(step)} />;
+        return <div key={step} className={cn} data-step={step} onClick={() => p.onToggle(step)} />;
       })}
     </>
   );

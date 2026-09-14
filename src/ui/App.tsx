@@ -10,7 +10,7 @@ import { useUiStore } from "@/state/uiStore";
 import { useTransportStore } from "@/state/transportStore";
 import { engine } from "@/audio/engine";
 import { startTransportClock, stopTransportClock } from "@/audio/transport";
-import { startScheduler, stopScheduler, resyncSchedule } from "@/audio/scheduler";
+import { startScheduler, stopScheduler, resyncScheduleAt } from "@/audio/scheduler";
 import { installMetronome } from "@/audio/metronome";
 import { subscribeMixerSync } from "@/audio/tracks/trackGraph";
 import { installClipScheduler } from "@/audio/clipScheduler";
@@ -20,6 +20,7 @@ import { startAutosave, loadLatestProject } from "@/storage/autosave";
 import { loadSampleMetadata } from "@/storage/opfs";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectStore } from "@/state/projectStore";
+import { subscribePositionDiscontinuity } from "@/audio/positionBus";
 import s from "./App.module.css";
 
 export function App() {
@@ -51,14 +52,9 @@ export function App() {
       ensureAllInstruments();
       startScheduler();
     });
-    const unsubTransport = useTransportStore.subscribe((state, prev) => {
-      if (
-        state.isPlaying !== prev.isPlaying ||
-        state.positionBeats !== prev.positionBeats
-      ) {
-        resyncSchedule();
-      }
-    });
+    const unsubTransport = subscribePositionDiscontinuity((event) =>
+      resyncScheduleAt(event.ctxTime),
+    );
     return () => {
       unsub();
       unsubTransport();

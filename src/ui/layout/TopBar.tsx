@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Play, Pause, Square, Circle, Repeat, Bell, BellOff, Share2, Download } from "lucide-react";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
 import { beatsToBarPos } from "@/model/time";
 import { engine } from "@/audio/engine";
+import { subscribePosition } from "@/audio/positionBus";
 import s from "./TopBar.module.css";
 
 export function TopBar() {
@@ -16,7 +17,6 @@ export function TopBar() {
 
   const isPlaying = useTransportStore((st) => st.isPlaying);
   const isRecording = useTransportStore((st) => st.isRecording);
-  const positionBeats = useTransportStore((st) => st.positionBeats);
   const loopOn = useTransportStore((st) => st.loop.enabled);
   const metroOn = useTransportStore((st) => st.metronomeOn);
   const play = useTransportStore((st) => st.play);
@@ -25,8 +25,21 @@ export function TopBar() {
   const toggleLoop = useTransportStore((st) => st.toggleLoop);
   const toggleMetro = useTransportStore((st) => st.toggleMetronome);
 
-  const pos = beatsToBarPos(positionBeats, timeSig);
+  const positionRef = useRef<HTMLSpanElement | null>(null);
   const [bpmDraft, setBpmDraft] = useState<string>(String(bpm));
+
+  useEffect(() => setBpmDraft(String(bpm)), [bpm]);
+
+  useEffect(
+    () =>
+      subscribePosition((beat) => {
+        const pos = beatsToBarPos(beat, timeSig);
+        if (positionRef.current) {
+          positionRef.current.textContent = `${pos.bar}.${pos.beat}.${pos.sixteenth}`;
+        }
+      }),
+    [timeSig],
+  );
 
   const onTogglePlay = async () => {
     await engine.init();
@@ -95,9 +108,7 @@ export function TopBar() {
         </button>
 
         <div className={s.meta}>
-          <span className={s.position}>
-            {pos.bar}.{pos.beat}.{pos.sixteenth}
-          </span>
+          <span ref={positionRef} className={s.position}>1.1.1</span>
           <div className={s.field}>
             <span>BPM</span>
             <input

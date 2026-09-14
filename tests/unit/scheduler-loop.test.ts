@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engine } from "@/audio/engine";
 import { createManualClock, type ManualAudioClock } from "@/audio/clock";
+import { seek } from "@/audio/positionBus";
 import {
   clearProducers,
   resyncSchedule,
@@ -70,10 +71,10 @@ describe("scheduler loop and replay regression", () => {
     useTransportStore.setState({
       isPlaying: false,
       isRecording: false,
-      positionBeats: 0,
       loop: { enabled: false, startBeat: 0, endBeat: 4 },
       metronomeOn: false,
     });
+    seek(0);
     useLauncherStore.getState().clear();
 
     vi.mocked(getOrCreateInstrument).mockReturnValue({
@@ -101,6 +102,7 @@ describe("scheduler loop and replay regression", () => {
     removeClipProducer = installClipScheduler();
     startScheduler(clock);
     useTransportStore.getState().play();
+    resyncSchedule(clock);
   }
 
   function runFor(seconds: number): void {
@@ -119,9 +121,10 @@ describe("scheduler loop and replay regression", () => {
 
     useTransportStore.getState().stop();
     resyncSchedule(clock);
-    useTransportStore.getState().setPosition(0);
+    seek(0);
     resyncSchedule(clock);
     useTransportStore.getState().play();
+    resyncSchedule(clock);
     runFor(0.025);
 
     expect(trigger).toHaveBeenCalledTimes(2);

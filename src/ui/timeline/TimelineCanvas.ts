@@ -14,6 +14,7 @@ export interface TimelineDeps {
   getScrollX: () => number;
   getScrollY: () => number;
   getPositionBeats: () => number;
+  subscribePosition: (listener: (beat: number) => void) => () => void;
   getSelectedClipId: () => string | null;
   getSelectedTrackId: () => string | null;
   getLoop: () => { enabled: boolean; startBeat: number; endBeat: number };
@@ -37,6 +38,7 @@ export class TimelineCanvas {
   private rafId: number | null = null;
 
   private unsubPeaks: (() => void) | null = null;
+  private unsubPosition: (() => void) | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -45,6 +47,7 @@ export class TimelineCanvas {
     this.ctx = canvas.getContext("2d")!;
     this.resize();
     this.unsubPeaks = onPeaksReady(() => this.invalidate());
+    this.unsubPosition = this.deps.subscribePosition(() => this.invalidate());
     this.loop();
   }
 
@@ -67,6 +70,8 @@ export class TimelineCanvas {
     this.rafId = null;
     this.unsubPeaks?.();
     this.unsubPeaks = null;
+    this.unsubPosition?.();
+    this.unsubPosition = null;
   }
 
   hitTest(x: number, y: number): HitResult {

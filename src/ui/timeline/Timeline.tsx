@@ -9,6 +9,7 @@ import { TrackHeaders } from "./TrackHeaders";
 import { putSample, getDecodedSample, getSampleMeta } from "@/storage/opfs";
 import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
+import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
 import { secondsToBeats } from "@/model/time";
 import s from "./Timeline.module.css";
 
@@ -34,7 +35,8 @@ export function Timeline() {
       getZoomY: () => useUiStore.getState().zoomY,
       getScrollX: () => useUiStore.getState().scrollX,
       getScrollY: () => useUiStore.getState().scrollY,
-      getPositionBeats: () => useTransportStore.getState().positionBeats,
+      getPositionBeats,
+      subscribePosition,
       getSelectedClipId: () => useUiStore.getState().selectedClipId,
       getSelectedTrackId: () => useUiStore.getState().selectedTrackId,
       getLoop: () => useTransportStore.getState().loop,

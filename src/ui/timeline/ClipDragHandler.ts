@@ -2,7 +2,7 @@ import type { TimelineCanvas, HitResult } from "./TimelineCanvas";
 import { xToBeat } from "./timelineGeom";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
-import { useTransportStore } from "@/state/transportStore";
+import { getPositionBeats, seek } from "@/audio/positionBus";
 import { snapBeat } from "@/model/time";
 
 interface DragOpts {
@@ -192,14 +192,14 @@ export function attachClipDragHandler(
       drag = { kind: "idle" };
     } else if (e.key === "s" && !e.metaKey && !e.ctrlKey) {
       if (ui.selectedClipId) {
-        const beat = useTransportStore.getState().positionBeats;
+        const beat = getPositionBeats();
         useProjectStore.getState().splitClip(ui.selectedClipId, beat);
       }
     }
   };
 
   function seekTo(beat: number) {
-    useTransportStore.getState().setPosition(Math.max(0, beat));
+    seek(Math.max(0, beat));
   }
 
   canvas.addEventListener("mousedown", onMouseDown);

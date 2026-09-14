@@ -9,13 +9,11 @@ export interface LoopState {
 export interface TransportState {
   isPlaying: boolean;
   isRecording: boolean;
-  positionBeats: number;
   loop: LoopState;
   metronomeOn: boolean;
   play: () => void;
   stop: () => void;
   toggleRecord: () => void;
-  setPosition: (beat: number) => void;
   setLoop: (loop: Partial<LoopState>) => void;
   toggleLoop: () => void;
   toggleMetronome: () => void;
@@ -24,19 +22,12 @@ export interface TransportState {
 export const useTransportStore = create<TransportState>()((set) => ({
   isPlaying: false,
   isRecording: false,
-  positionBeats: 0,
   loop: { enabled: false, startBeat: 0, endBeat: 16 },
   metronomeOn: true,
 
   play: () => set({ isPlaying: true }),
-  stop: () =>
-    set((s) => ({
-      isPlaying: false,
-      isRecording: false,
-      positionBeats: s.loop.enabled ? s.loop.startBeat : 0,
-    })),
+  stop: () => set({ isPlaying: false, isRecording: false }),
   toggleRecord: () => set((s) => ({ isRecording: !s.isRecording })),
-  setPosition: (beat) => set({ positionBeats: Math.max(0, beat) }),
   setLoop: (loop) =>
     set((s) => ({
       loop: {

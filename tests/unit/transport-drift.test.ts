@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createManualClock, type ManualAudioClock } from "@/audio/clock";
+import { getPositionBeats, seek } from "@/audio/positionBus";
 import { startTransportClock, stopTransportClock } from "@/audio/transport";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
@@ -16,10 +17,10 @@ describe("transport clock drift baseline", () => {
     useTransportStore.setState({
       isPlaying: false,
       isRecording: false,
-      positionBeats: 0,
       loop: { enabled: false, startBeat: 0, endBeat: 16 },
       metronomeOn: false,
     });
+    seek(0);
   });
 
   afterEach(() => {
@@ -36,22 +37,64 @@ describe("transport clock drift baseline", () => {
 
     for (let frame = 0; frame < 600; frame += 1) advanceFrame(1 / 60);
 
-    expect(useTransportStore.getState().positionBeats).toBeCloseTo(20, 6);
+    expect(getPositionBeats()).toBeCloseTo(20, 6);
   });
 
   it("does not jump when BPM changes during playback", () => {
     startTransportClock(clock);
     useTransportStore.getState().play();
     advanceFrame(1);
-    const beforeChange = useTransportStore.getState().positionBeats;
+    const beforeChange = getPositionBeats();
 
     useProjectStore.getState().setBpm(140);
 
-    expect(useTransportStore.getState().positionBeats).toBe(beforeChange);
+    expect(getPositionBeats()).toBe(beforeChange);
     advanceFrame(1);
-    expect(useTransportStore.getState().positionBeats).toBeCloseTo(
+    expect(getPositionBeats()).toBeCloseTo(
       beforeChange + 140 / 60,
       8,
     );
+  });
+
+  it("reanchors immediately when seeking during playback", () => {
+    startTransportClock(clock);
+    useTransportStore.getState().play();
+    advanceFrame(1);
+
+    seek(12);
+
+    expect(getPositionBeats()).toBe(12);
+    advanceFrame(0.5);
+    expect(getPositionBeats()).toBeCloseTo(13, 8);
+  });
+
+  it("wraps at the loop boundary without accumulating frame error", () => {
+    useTransportStore.setState({
+      loop: { enabled: true, startBeat: 4, endBeat: 8 },
+    });
+    startTransportClock(clock);
+    seek(4);
+    useTransportStore.getState().play();
+
+    clock.advance(20.125);
+
+    expect(getPositionBeats()).toBeCloseTo(4.25, 8);
+  });
+
+  it("stops at the loop start and remains frozen while context time advances", () => {
+    useTransportStore.setState({
+      loop: { enabled: true, startBeat: 4, endBeat: 8 },
+    });
+    startTransportClock(clock);
+    seek(6);
+    useTransportStore.getState().play();
+    advanceFrame(0.25);
+
+    useTransportStore.getState().stop();
+    const stoppedBeat = getPositionBeats();
+    clock.advance(5);
+
+    expect(stoppedBeat).toBe(4);
+    expect(getPositionBeats()).toBe(4);
   });
 });

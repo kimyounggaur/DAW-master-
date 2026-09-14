@@ -1,55 +1,109 @@
 import { engine } from "./engine";
 import { useTransportStore } from "@/state/transportStore";
 import { useProjectStore } from "@/state/projectStore";
-import { secondsToBeats } from "@/model/time";
 import { createEngineClock, type AudioClock } from "./clock";
+import { POSITION_UPDATE_INTERVAL_MS } from "./config";
+import {
+  configurePositionBus,
+  publishPosition,
+  resyncPosition,
+  setPositionBpm,
+  setPositionLoop,
+  setPositionPlaying,
+} from "./positionBus";
 
 type Cleanup = () => void;
 
-const TRANSPORT_INTERVAL_MS = 1_000 / 60;
 const engineClock = createEngineClock();
 
-let cancelTick: Cleanup | null = null;
-let lastCtxTime = 0;
-let lastBpm = 120;
-let unsubStore: Cleanup | null = null;
+let activeClock: AudioClock = engineClock;
+let cancelDisplayTick: Cleanup | null = null;
+let unsubTransport: Cleanup | null = null;
+let unsubProject: Cleanup | null = null;
+let removeVisibilityListener: Cleanup | null = null;
 let active = false;
 
-function tick(clock: AudioClock): void {
-  if (!active) return;
-  const now = clock.now();
-  const dt = now - lastCtxTime;
-  lastCtxTime = now;
+function documentIsHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
 
-  const t = useTransportStore.getState();
-  if (t.isPlaying) {
-    const beatsAdvance = secondsToBeats(dt, lastBpm);
-    let next = t.positionBeats + beatsAdvance;
-    if (t.loop.enabled && next >= t.loop.endBeat) {
-      next = t.loop.startBeat + ((next - t.loop.startBeat) % (t.loop.endBeat - t.loop.startBeat));
+function stopDisplayTicks(): void {
+  cancelDisplayTick?.();
+  cancelDisplayTick = null;
+}
+
+function startDisplayTicks(): void {
+  if (!active || cancelDisplayTick || documentIsHidden()) return;
+  cancelDisplayTick = activeClock.schedule(publishPosition, POSITION_UPDATE_INTERVAL_MS);
+}
+
+function listenForVisibility(): Cleanup {
+  if (typeof document === "undefined") return () => undefined;
+  const onVisibilityChange = (): void => {
+    if (documentIsHidden()) {
+      stopDisplayTicks();
+      return;
     }
-    useTransportStore.setState({ positionBeats: next });
-  }
+    resyncPosition();
+    startDisplayTicks();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  return () => document.removeEventListener("visibilitychange", onVisibilityChange);
 }
 
 export function startTransportClock(clock: AudioClock = engineClock): Cleanup {
   if (active) return stopTransportClock;
   active = true;
-  lastCtxTime = clock.now();
-  lastBpm = useProjectStore.getState().project.meta.bpm;
-  unsubStore = useProjectStore.subscribe((s) => {
-    lastBpm = s.project.meta.bpm;
+  activeClock = clock;
+
+  const initialTransport = useTransportStore.getState();
+  const initialBpm = useProjectStore.getState().project.meta.bpm;
+  configurePositionBus(
+    clock,
+    initialBpm,
+    initialTransport.loop,
+    initialTransport.isPlaying,
+  );
+
+  unsubTransport = useTransportStore.subscribe((state, previous) => {
+    if (
+      state.loop.enabled !== previous.loop.enabled ||
+      state.loop.startBeat !== previous.loop.startBeat ||
+      state.loop.endBeat !== previous.loop.endBeat
+    ) {
+      setPositionLoop(state.loop);
+    }
+    if (state.isPlaying !== previous.isPlaying) {
+      if (state.isPlaying) {
+        setPositionPlaying(true);
+      } else {
+        setPositionPlaying(
+          false,
+          state.loop.enabled ? state.loop.startBeat : 0,
+        );
+      }
+    }
   });
-  cancelTick = clock.schedule(() => tick(clock), TRANSPORT_INTERVAL_MS);
+  unsubProject = useProjectStore.subscribe((state, previous) => {
+    const nextBpm = state.project.meta.bpm;
+    if (nextBpm !== previous.project.meta.bpm) setPositionBpm(nextBpm);
+  });
+  removeVisibilityListener = listenForVisibility();
+  startDisplayTicks();
   return stopTransportClock;
 }
 
 export function stopTransportClock(): void {
+  if (active) setPositionPlaying(false);
   active = false;
-  cancelTick?.();
-  cancelTick = null;
-  unsubStore?.();
-  unsubStore = null;
+  stopDisplayTicks();
+  unsubTransport?.();
+  unsubTransport = null;
+  unsubProject?.();
+  unsubProject = null;
+  removeVisibilityListener?.();
+  removeVisibilityListener = null;
+  activeClock = engineClock;
 }
 
 export async function ensureTransportRunning(): Promise<void> {

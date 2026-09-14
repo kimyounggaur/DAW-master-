@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
+import { seek } from "@/audio/positionBus";
 import { TopBar } from "@/ui/layout/TopBar";
 import { makeProject } from "../helpers/makeProject";
 
@@ -22,10 +23,10 @@ describe("TopBar render isolation", () => {
     useTransportStore.setState({
       isPlaying: false,
       isRecording: false,
-      positionBeats: 0,
       loop: { enabled: false, startBeat: 0, endBeat: 16 },
       metronomeOn: false,
     });
+    seek(0);
   });
 
   afterEach(() => {
@@ -34,7 +35,7 @@ describe("TopBar render isolation", () => {
     Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
   });
 
-  it.fails("known bug: position updates do not re-render the whole TopBar", () => {
+  it("position updates do not re-render the whole TopBar", () => {
     let commitCount = 0;
     const onRender: ProfilerOnRenderCallback = () => {
       commitCount += 1;
@@ -48,7 +49,7 @@ describe("TopBar render isolation", () => {
     });
     expect(commitCount).toBe(1);
 
-    act(() => useTransportStore.getState().setPosition(1));
+    act(() => seek(1));
 
     expect(commitCount).toBe(1);
   });

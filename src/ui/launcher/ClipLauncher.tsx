@@ -4,6 +4,7 @@ import { useTransportStore } from "@/state/transportStore";
 import { useLauncherStore } from "@/state/launcherStore";
 import { newId } from "@/lib/id";
 import { engine } from "@/audio/engine";
+import { getPositionBeats, seek } from "@/audio/positionBus";
 import s from "./ClipLauncher.module.css";
 
 export function ClipLauncher() {
@@ -17,14 +18,13 @@ export function ClipLauncher() {
   const pending = useLauncherStore((st) => st.pending);
   const setPending = useLauncherStore((st) => st.setPending);
   const setActive = useLauncherStore((st) => st.setActive);
-  const positionBeats = useTransportStore((st) => st.positionBeats);
   const isPlaying = useTransportStore((st) => st.isPlaying);
 
   const launch = async (trackId: string, clipId: string | null, immediate: boolean) => {
     await engine.init();
     if (!isPlaying) {
       // immediate when stopped means: start at 0 with this clip
-      useTransportStore.getState().setPosition(0);
+      seek(0);
       setActive(trackId, clipId);
       useTransportStore.getState().play();
       return;
@@ -34,6 +34,7 @@ export function ClipLauncher() {
       setPending(trackId, null);
       return;
     }
+    const positionBeats = getPositionBeats();
     const beatsPerBar = timeSig[0];
     const nextBar = Math.ceil(positionBeats / beatsPerBar) * beatsPerBar;
     const launchAt = nextBar === positionBeats ? nextBar + beatsPerBar : nextBar;

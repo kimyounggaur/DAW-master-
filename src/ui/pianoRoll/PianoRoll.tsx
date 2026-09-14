@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useProjectStore } from "@/state/projectStore";
-import { useTransportStore } from "@/state/transportStore";
+import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
 import { newId } from "@/lib/id";
 import { snapBeat } from "@/model/time";
 import { PianoRollCanvas, KEY_W } from "./PianoRollCanvas";
@@ -35,7 +35,8 @@ export function PianoRoll({ clipId }: Props) {
       },
       getKey: () => useProjectStore.getState().project.meta.key,
       getZoomX: () => zoomX,
-      getPositionBeats: () => useTransportStore.getState().positionBeats,
+      getPositionBeats,
+      subscribePosition,
       getClipStartBeat: () => {
         const c = useProjectStore.getState().project.clips[clipId];
         return c?.startBeat ?? 0;
@@ -45,7 +46,6 @@ export function PianoRoll({ clipId }: Props) {
     prRef.current = pr;
 
     const unsubP = useProjectStore.subscribe(() => pr.invalidate());
-    const unsubT = useTransportStore.subscribe(() => pr.invalidate());
     const ro = new ResizeObserver(() => pr.resize());
     if (wrapRef.current) ro.observe(wrapRef.current);
 
@@ -54,7 +54,6 @@ export function PianoRoll({ clipId }: Props) {
 
     return () => {
       unsubP();
-      unsubT();
       ro.disconnect();
       pr.destroy();
     };

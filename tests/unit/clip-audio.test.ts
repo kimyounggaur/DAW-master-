@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAudioPlayback, installClipScheduler } from "@/audio/clipScheduler";
 import { createManualClock, type ManualAudioClock } from "@/audio/clock";
+import { seek } from "@/audio/positionBus";
 import { engine } from "@/audio/engine";
 import { clearProducers, resyncSchedule, startScheduler, stopScheduler } from "@/audio/scheduler";
 import { getOrCreateTrackNode } from "@/audio/tracks/trackGraph";
@@ -76,10 +77,10 @@ describe("audio clip scheduling", () => {
     useTransportStore.setState({
       isPlaying: false,
       isRecording: false,
-      positionBeats,
       loop: { enabled: false, startBeat: 0, endBeat: 16 },
       metronomeOn: false,
     });
+    seek(positionBeats);
     resyncSchedule(clock);
     removeClipProducer = installClipScheduler();
     startScheduler(clock);
