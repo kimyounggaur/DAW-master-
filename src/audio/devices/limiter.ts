@@ -29,21 +29,23 @@ export function createLimiter(ctxOverride?: BaseAudioContext): AudioDevice {
   const values: Record<string, number> = {};
   for (const p of PARAMS) values[p.id] = p.default;
 
-  const apply = () => {
-    comp.threshold.value = values.threshold ?? -1;
+  const apply = (immediate: boolean) => {
+    const value = values.threshold ?? -1;
+    if (immediate) comp.threshold.value = value;
+    else comp.threshold.setTargetAtTime(value, ctx.currentTime, 0.008);
   };
-  apply();
+  apply(true);
 
   return {
     kind: "limiter",
     input,
     output,
     params: PARAMS,
-    set: (id, v) => { values[id] = v; apply(); },
+    set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
-      dry.gain.value = b ? 1 : 0;
-      wet.gain.value = b ? 0 : 1;
+      dry.gain.setTargetAtTime(b ? 1 : 0, ctx.currentTime, 0.008);
+      wet.gain.setTargetAtTime(b ? 0 : 1, ctx.currentTime, 0.008);
     },
     dispose: () => {
       input.disconnect();

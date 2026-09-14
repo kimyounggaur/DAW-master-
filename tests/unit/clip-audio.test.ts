@@ -73,8 +73,10 @@ describe("audio clip scheduling", () => {
     const input = context.createGain();
     const node: TrackNode = {
       input,
+      preFaderTap: context.createGain(),
       gain: context.createGain(),
       pan: context.createStereoPanner(),
+      postFaderTap: context.createGain(),
       output: context.createGain(),
       meter: context.createAnalyser(),
     };

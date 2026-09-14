@@ -36,6 +36,7 @@ function dependencySpies(): TrackLifecycleDependencies {
     clearScheduledTrack: vi.fn(),
     panicTrack: vi.fn(),
     disposeInstrument: vi.fn(),
+    disposeTrackDevices: vi.fn(),
     destroyTrackNode: vi.fn(),
     clearLauncherTrack: vi.fn(),
     clearLauncher: vi.fn(),
@@ -73,6 +74,7 @@ describe("project and track audio lifecycle", () => {
     expect(dependencies.clearScheduledTrack).toHaveBeenCalledWith("track-a");
     expect(dependencies.panicTrack).toHaveBeenCalledWith("track-a");
     expect(dependencies.disposeInstrument).toHaveBeenCalledWith("track-a");
+    expect(dependencies.disposeTrackDevices).toHaveBeenCalledWith("track-a");
     expect(dependencies.destroyTrackNode).toHaveBeenCalledWith("track-a");
     expect(dependencies.clearLauncherTrack).toHaveBeenCalledWith("track-a");
     expect(dependencies.clearLauncher).not.toHaveBeenCalled();
@@ -82,6 +84,7 @@ describe("project and track audio lifecycle", () => {
       dependencies.clearScheduledTrack,
       dependencies.panicTrack,
       dependencies.disposeInstrument,
+      dependencies.disposeTrackDevices,
       dependencies.destroyTrackNode,
       dependencies.clearLauncherTrack,
     ]) {

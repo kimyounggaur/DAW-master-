@@ -20,6 +20,8 @@ export interface TrackMixer {
   soloed: boolean;
   armed: boolean;
   sends: Send[];
+  /** Persisted opt-out for the final master safety waveshaper. */
+  softClipperBypass?: boolean;
 }
 
 export interface Track {

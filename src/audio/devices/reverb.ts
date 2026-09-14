@@ -41,8 +41,13 @@ export function createReverb(ctxOverride?: BaseAudioContext): AudioDevice {
 
   const values: Record<string, number> = {};
   for (const p of PARAMS) values[p.id] = p.default;
+  let bypassed = false;
 
-  const apply = () => {
+  const write = (param: AudioParam, value: number, immediate: boolean) => {
+    if (immediate) param.value = value;
+    else param.setTargetAtTime(value, ctx.currentTime, 0.008);
+  };
+  const applyImpulse = () => {
     const presetIdx = Math.round(values.preset ?? 1);
     const size = values.size ?? 1.0;
     let dur: number;
@@ -52,22 +57,29 @@ export function createReverb(ctxOverride?: BaseAudioContext): AudioDevice {
     else if (presetIdx === 2) { dur = 1.5 * size; decay = 3; bright = 0.7; }
     else { dur = 2.2 * size; decay = 2.5; bright = 0.35; }
     conv.buffer = generateIR(ctx, Math.max(0.1, dur), decay, bright);
-    const mix = values.mix ?? 0.3;
-    dry.gain.value = 1 - mix;
-    wet.gain.value = mix;
   };
-  apply();
+  const applyMix = (immediate: boolean) => {
+    const mix = values.mix ?? 0.3;
+    write(dry.gain, bypassed ? 1 : 1 - mix, immediate);
+    write(wet.gain, bypassed ? 0 : mix, immediate);
+  };
+  applyImpulse();
+  applyMix(true);
 
   return {
     kind: "reverb",
     input,
     output,
     params: PARAMS,
-    set: (id, v) => { values[id] = v; apply(); },
+    set: (id, v) => {
+      values[id] = v;
+      if (id === "preset" || id === "size") applyImpulse();
+      if (id === "mix") applyMix(false);
+    },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
-      dry.gain.value = b ? 1 : 1 - (values.mix ?? 0.3);
-      wet.gain.value = b ? 0 : (values.mix ?? 0.3);
+      bypassed = b;
+      applyMix(false);
     },
     dispose: () => {
       input.disconnect();

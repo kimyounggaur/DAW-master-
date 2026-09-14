@@ -30,8 +30,18 @@ export function createDelay(ctxOverride?: BaseAudioContext): AudioDevice {
 
   const values: Record<string, number> = {};
   for (const p of PARAMS) values[p.id] = p.default;
+  let bypassed = false;
 
-  const apply = () => {
+  const write = (param: AudioParam, value: number, immediate: boolean) => {
+    if (immediate) param.value = value;
+    else param.setTargetAtTime(value, ctx.currentTime, 0.008);
+  };
+  const applyMix = (immediate: boolean) => {
+    const mix = values.mix ?? 0.3;
+    write(dry.gain, bypassed ? 1 : 1 - mix, immediate);
+    write(wet.gain, bypassed ? 0 : mix, immediate);
+  };
+  const apply = (immediate: boolean) => {
     const sync = Math.round(values.sync ?? 0);
     let time = (values.timeMs ?? 250) / 1000;
     if (sync > 0) {
@@ -39,26 +49,30 @@ export function createDelay(ctxOverride?: BaseAudioContext): AudioDevice {
       const beats = sync === 1 ? 1 : sync === 2 ? 0.5 : 0.25;
       time = beatsToSeconds(beats, bpm);
     }
-    delay.delayTime.setTargetAtTime(Math.max(0.001, time), ctx.currentTime, 0.01);
-    fb.gain.value = values.feedback ?? 0.4;
-    const mix = values.mix ?? 0.3;
-    dry.gain.value = 1 - mix;
-    wet.gain.value = mix;
+    write(delay.delayTime, Math.max(0.001, time), immediate);
+    write(fb.gain, values.feedback ?? 0.4, immediate);
+    applyMix(immediate);
   };
-  apply();
+  apply(true);
 
-  const unsubProject = useProjectStore.subscribe(() => apply());
+  let observedBpm = useProjectStore.getState().project.meta.bpm;
+  const unsubProject = useProjectStore.subscribe((state) => {
+    const nextBpm = state.project.meta.bpm;
+    if (nextBpm === observedBpm) return;
+    observedBpm = nextBpm;
+    if (Math.round(values.sync ?? 0) > 0) apply(false);
+  });
 
   return {
     kind: "delay",
     input,
     output,
     params: PARAMS,
-    set: (id, v) => { values[id] = v; apply(); },
+    set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
-      dry.gain.value = b ? 1 : 1 - (values.mix ?? 0.3);
-      wet.gain.value = b ? 0 : (values.mix ?? 0.3);
+      bypassed = b;
+      applyMix(false);
     },
     dispose: () => {
       unsubProject();

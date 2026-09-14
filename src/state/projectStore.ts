@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { produce } from "immer";
 import type { Project, ProjectMeta } from "@/model/project";
-import type { Track, TrackType, TrackMixer } from "@/model/track";
+import type { Send, Track, TrackType, TrackMixer } from "@/model/track";
 import type { Clip, MidiClip, PatternClip, AudioClip } from "@/model/clip";
 import type { Note, Step } from "@/model/note";
 import { newId } from "@/lib/id";
+import { wouldCreateCycle } from "@/audio/tracks/routingRules";
+import { useUiStore } from "@/state/uiStore";
 
 const TRACK_COLORS: Record<TrackType, string> = {
   audio: "#3b82f6",
@@ -15,7 +17,81 @@ const TRACK_COLORS: Record<TrackType, string> = {
 };
 
 function defaultMixer(): TrackMixer {
-  return { volumeDb: 0, pan: 0, muted: false, soloed: false, armed: false, sends: [] };
+  return {
+    volumeDb: 0,
+    pan: 0,
+    muted: false,
+    soloed: false,
+    armed: false,
+    sends: [],
+    softClipperBypass: false,
+  };
+}
+
+const SEND_MIN_DB = -60;
+const SEND_MAX_DB = 6;
+
+export interface AddSendOptions {
+  amountDb?: number;
+  preFader?: boolean;
+}
+
+function normalizeSendAmount(amountDb: number): number | null {
+  if (!Number.isFinite(amountDb)) return null;
+  return Math.max(SEND_MIN_DB, Math.min(SEND_MAX_DB, amountDb));
+}
+
+function withoutSendAt(
+  tracks: readonly Track[],
+  sourceTrackId: string,
+  ignoredSendIndex: number,
+): Track[] {
+  return tracks.map((track) =>
+    track.id === sourceTrackId
+      ? {
+          ...track,
+          mixer: {
+            ...track.mixer,
+            sends: track.mixer.sends.filter((_, index) => index !== ignoredSendIndex),
+          },
+        }
+      : track,
+  );
+}
+
+function validateSendRoute(
+  tracks: readonly Track[],
+  sourceTrackId: string,
+  targetTrackId: string,
+  ignoredSendIndex = -1,
+): string | null {
+  const source = tracks.find((track) => track.id === sourceTrackId);
+  const target = tracks.find((track) => track.id === targetTrackId);
+
+  if (!source || !target) return "Send 라우팅을 만들 트랙을 찾지 못했습니다.";
+  if (source.type === "master") return "Master 트랙에서는 send를 만들 수 없습니다.";
+  if (sourceTrackId === targetTrackId) return "트랙을 자기 자신에게 send할 수 없습니다.";
+  if (target.type !== "bus" && target.type !== "master") {
+    return "Send 대상은 bus 또는 master 트랙이어야 합니다.";
+  }
+  if (
+    source.mixer.sends.some(
+      (send, index) => index !== ignoredSendIndex && send.targetTrackId === targetTrackId,
+    )
+  ) {
+    return "같은 대상의 send가 이미 있습니다.";
+  }
+
+  const cycleTracks =
+    ignoredSendIndex >= 0 ? withoutSendAt(tracks, sourceTrackId, ignoredSendIndex) : tracks;
+  if (wouldCreateCycle(cycleTracks, sourceTrackId, targetTrackId)) {
+    return "피드백 순환 라우팅은 만들 수 없습니다.";
+  }
+  return null;
+}
+
+function showRoutingError(message: string): void {
+  useUiStore.getState().showToast(message, "error");
 }
 
 function createTrack(type: TrackType, name: string): Track {
@@ -88,6 +164,13 @@ export interface ProjectState {
   removeTrack: (id: string) => void;
   renameTrack: (id: string, name: string) => void;
   updateTrackMixer: (id: string, patch: Partial<TrackMixer>) => void;
+  addSend: (sourceTrackId: string, targetTrackId: string, options?: AddSendOptions) => boolean;
+  updateSend: (
+    sourceTrackId: string,
+    targetTrackId: string,
+    patch: Partial<Send>,
+  ) => boolean;
+  removeSend: (sourceTrackId: string, targetTrackId: string) => void;
   setBpm: (bpm: number) => void;
   setKey: (tonic: import("@/model/project").Pitch, scale: import("@/model/project").Scale) => void;
   setTitle: (title: string) => void;
@@ -116,7 +199,7 @@ export interface ProjectState {
   setInstrumentParam: (trackId: string, param: string, value: number) => void;
 }
 
-export const useProjectStore = create<ProjectState>()((set) => ({
+export const useProjectStore = create<ProjectState>()((set, get) => ({
   project: emptyProject(),
   projectLoadRevision: 0,
 
@@ -133,6 +216,10 @@ export const useProjectStore = create<ProjectState>()((set) => ({
     })),
 
   addTrack: (type, name) => {
+    if (type === "master") {
+      const existingMaster = get().project.tracks.find((track) => track.type === "master");
+      if (existingMaster) return existingMaster.id;
+    }
     const id = newId();
     set(
       produce((s: ProjectState) => {
@@ -156,6 +243,10 @@ export const useProjectStore = create<ProjectState>()((set) => ({
         if (idx >= 0) s.project.tracks.splice(idx, 1);
         for (const clipId of t.timelineClips) delete s.project.clips[clipId];
         for (const clipId of t.launcherSlots) if (clipId) delete s.project.clips[clipId];
+        for (const track of s.project.tracks) {
+          track.mixer.sends = track.mixer.sends.filter((send) => send.targetTrackId !== id);
+        }
+        s.project.meta.updatedAt = Date.now();
       }),
     ),
 
@@ -172,7 +263,98 @@ export const useProjectStore = create<ProjectState>()((set) => ({
       produce((s: ProjectState) => {
         const t = s.project.tracks.find((x) => x.id === id);
         if (!t) return;
-        Object.assign(t.mixer, patch);
+        // Send routes have graph-wide invariants and must go through the
+        // dedicated actions below. Other mixer values remain cheap patches.
+        const safePatch = { ...patch };
+        delete safePatch.sends;
+        Object.assign(t.mixer, safePatch);
+      }),
+    ),
+
+  addSend: (sourceTrackId, targetTrackId, options = {}) => {
+    const tracks = get().project.tracks;
+    const routeError = validateSendRoute(tracks, sourceTrackId, targetTrackId);
+    if (routeError) {
+      showRoutingError(routeError);
+      return false;
+    }
+
+    const amountDb = normalizeSendAmount(options.amountDb ?? -12);
+    if (amountDb === null) {
+      showRoutingError("Send 레벨은 유효한 숫자여야 합니다.");
+      return false;
+    }
+
+    set(
+      produce((s: ProjectState) => {
+        const source = s.project.tracks.find((track) => track.id === sourceTrackId);
+        if (!source) return;
+        source.mixer.sends.push({
+          targetTrackId,
+          amountDb,
+          preFader: options.preFader ?? false,
+        });
+        s.project.meta.updatedAt = Date.now();
+      }),
+    );
+    return true;
+  },
+
+  updateSend: (sourceTrackId, targetTrackId, patch) => {
+    const tracks = get().project.tracks;
+    const source = tracks.find((track) => track.id === sourceTrackId);
+    const sendIndex = source?.mixer.sends.findIndex(
+      (send) => send.targetTrackId === targetTrackId,
+    );
+    if (!source || sendIndex === undefined || sendIndex < 0) return false;
+    const currentSend = source.mixer.sends[sendIndex];
+    if (!currentSend) return false;
+
+    const nextTargetTrackId = patch.targetTrackId ?? targetTrackId;
+    const routeError = validateSendRoute(
+      tracks,
+      sourceTrackId,
+      nextTargetTrackId,
+      sendIndex,
+    );
+    if (routeError) {
+      showRoutingError(routeError);
+      return false;
+    }
+
+    const amountDb = normalizeSendAmount(patch.amountDb ?? currentSend.amountDb);
+    if (amountDb === null) {
+      showRoutingError("Send 레벨은 유효한 숫자여야 합니다.");
+      return false;
+    }
+
+    set(
+      produce((s: ProjectState) => {
+        const mutableSource = s.project.tracks.find((track) => track.id === sourceTrackId);
+        const send = mutableSource?.mixer.sends.find(
+          (candidate) => candidate.targetTrackId === targetTrackId,
+        );
+        if (!send) return;
+        send.targetTrackId = nextTargetTrackId;
+        send.amountDb = amountDb;
+        if (patch.preFader !== undefined) send.preFader = patch.preFader;
+        s.project.meta.updatedAt = Date.now();
+      }),
+    );
+    return true;
+  },
+
+  removeSend: (sourceTrackId, targetTrackId) =>
+    set(
+      produce((s: ProjectState) => {
+        const source = s.project.tracks.find((track) => track.id === sourceTrackId);
+        if (!source) return;
+        const nextSends = source.mixer.sends.filter(
+          (send) => send.targetTrackId !== targetTrackId,
+        );
+        if (nextSends.length === source.mixer.sends.length) return;
+        source.mixer.sends = nextSends;
+        s.project.meta.updatedAt = Date.now();
       }),
     ),
 

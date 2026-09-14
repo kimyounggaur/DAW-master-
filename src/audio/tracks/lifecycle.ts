@@ -5,6 +5,7 @@ import { setPositionProjectLoaded } from "../positionBus";
 import { scheduleDedupe } from "../scheduleDedupe";
 import { panicTrack } from "../voiceManager";
 import { disposeInstrument } from "../instruments/hosting";
+import { disposeTrackDevices } from "../devices/chain";
 import { destroyTrackNode } from "./trackGraph";
 
 type Cleanup = () => void;
@@ -18,6 +19,7 @@ export interface TrackLifecycleDependencies {
   readonly clearScheduledTrack: (trackId: string) => unknown;
   readonly panicTrack: (trackId: string) => unknown;
   readonly disposeInstrument: (trackId: string) => void;
+  readonly disposeTrackDevices: (trackId: string) => void;
   readonly destroyTrackNode: (trackId: string) => void;
   readonly clearLauncherTrack: (trackId: string) => void;
   readonly clearLauncher: () => void;
@@ -28,6 +30,7 @@ const defaultDependencies: TrackLifecycleDependencies = {
   clearScheduledTrack: (trackId) => scheduleDedupe.clearTrack(trackId),
   panicTrack,
   disposeInstrument,
+  disposeTrackDevices,
   destroyTrackNode,
   clearLauncherTrack: (trackId) => {
     useLauncherStore.getState().clearTrack(trackId);
@@ -54,6 +57,7 @@ function cleanupTrack(
   dependencies.clearScheduledTrack(trackId);
   dependencies.panicTrack(trackId);
   dependencies.disposeInstrument(trackId);
+  dependencies.disposeTrackDevices(trackId);
   dependencies.destroyTrackNode(trackId);
   dependencies.clearLauncherTrack(trackId);
 }

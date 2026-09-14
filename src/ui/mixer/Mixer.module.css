@@ -1,13 +1,50 @@
 .root {
   display: flex;
+  flex-direction: column;
+  min-height: 0;
   height: 100%;
-  overflow-x: auto;
   background: var(--bg-1);
+}
+
+.toolbar {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px var(--space-2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.addBus {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--accent-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-2) 12%, var(--bg-2));
+  color: var(--fg-0);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.toolbarHint {
+  color: var(--fg-2);
+  font-size: 10px;
+}
+
+.strips {
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
   padding: var(--space-2);
   gap: var(--space-2);
 }
+
 .strip {
-  width: 80px;
+  width: 128px;
+  min-height: 430px;
   background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -16,21 +53,38 @@
   align-items: stretch;
   padding: var(--space-2);
   flex-shrink: 0;
+  overflow-y: auto;
 }
+
 .strip.master {
   border-color: var(--accent);
-  background: linear-gradient(180deg, rgba(255,140,58,0.08), var(--bg-2));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 8%, var(--bg-2)),
+    var(--bg-2)
+  );
 }
+
 .strip.selected {
   outline: 2px solid var(--accent-2);
   outline-offset: -2px;
 }
+
+.masterDivider {
+  width: 1px;
+  margin: 0 2px;
+  border-left: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
 .colorBand {
   height: 4px;
   background: var(--accent);
   border-radius: 2px;
   margin-bottom: 4px;
+  flex-shrink: 0;
 }
+
 .name {
   font-size: 11px;
   color: var(--fg-0);
@@ -40,17 +94,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .inserts {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
+
 .insertSlot {
+  appearance: none;
+  min-height: 18px;
+  box-sizing: border-box;
+  font: inherit;
   font-size: 9px;
+  line-height: 16px;
   background: var(--bg-1);
   color: var(--fg-1);
-  padding: 3px 4px;
+  padding: 0 4px;
   border-radius: 2px;
   border: 1px solid var(--border);
   text-align: center;
@@ -58,23 +119,145 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .insertSlot.empty {
   color: var(--fg-2);
   border-style: dashed;
   cursor: pointer;
 }
+
+.sectionTitle {
+  color: var(--fg-2);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sends,
+.masterSafety {
+  padding: 4px;
+  margin-bottom: 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg-1) 78%, transparent);
+}
+
+.send {
+  padding-top: 4px;
+}
+
+.send + .send {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.sendTopRow,
+.sendLevelRow {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sendTarget {
+  min-width: 0;
+  height: 20px;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: 9px;
+}
+
+.sendPosition,
+.removeSend,
+.addSend,
+.softClipper {
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.sendPosition[aria-pressed="true"] {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+
+.removeSend {
+  width: 19px;
+  padding: 0;
+  color: var(--fg-2);
+}
+
+.sendLevelRow {
+  margin-top: 2px;
+}
+
+.sendLevel {
+  width: 68px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sendValue {
+  width: 37px;
+  color: var(--fg-2);
+  font-size: 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.addSend {
+  width: 100%;
+  margin-top: 4px;
+  border-style: dashed;
+}
+
+.addSend:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.softClipper {
+  width: 100%;
+  margin-top: 4px;
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+
+.softClipper.bypassed {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.panLabel {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--fg-2);
+  font-size: 8px;
+}
+
 .pan {
+  min-width: 0;
+  flex: 1;
   margin: 2px 0;
 }
+
 .faderArea {
+  min-height: 168px;
   flex: 1;
   display: flex;
   justify-content: center;
   align-items: stretch;
   gap: 4px;
-  min-height: 200px;
   padding: 4px 0;
 }
+
 .faderTrack {
   position: relative;
   width: 12px;
@@ -82,7 +265,14 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   cursor: ns-resize;
+  touch-action: none;
 }
+
+.faderTrack:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
 .faderThumb {
   position: absolute;
   left: -3px;
@@ -90,36 +280,42 @@
   height: 14px;
   background: var(--accent);
   border-radius: 2px;
+  pointer-events: none;
 }
+
 .faderValue {
   font-size: 9px;
   color: var(--fg-2);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
 .ms {
   display: flex;
   justify-content: center;
   gap: 2px;
   margin-top: 4px;
 }
+
 .msBtn {
   font-size: 9px;
-  width: 22px;
-  height: 18px;
+  width: 28px;
+  height: 20px;
   border: 1px solid var(--border);
   background: var(--bg-1);
   color: var(--fg-1);
   border-radius: 2px;
   cursor: pointer;
 }
+
 .msBtn.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--fg-0);
   border-color: var(--accent);
 }
+
 .msBtn.solo.on {
   background: var(--accent-2);
-  color: #000;
+  color: var(--bg-0);
   border-color: var(--accent-2);
 }

@@ -38,27 +38,31 @@ export function createEq3(ctxOverride?: BaseAudioContext): AudioDevice {
   const values: Record<string, number> = {};
   for (const p of PARAMS) values[p.id] = p.default;
 
-  const apply = () => {
-    low.frequency.value = values.lowFreq ?? 80;
-    low.gain.value = values.lowGain ?? 0;
-    mid.frequency.value = values.midFreq ?? 1000;
-    mid.Q.value = values.midQ ?? 1;
-    mid.gain.value = values.midGain ?? 0;
-    high.frequency.value = values.highFreq ?? 8000;
-    high.gain.value = values.highGain ?? 0;
+  const write = (param: AudioParam, value: number, immediate: boolean) => {
+    if (immediate) param.value = value;
+    else param.setTargetAtTime(value, ctx.currentTime, 0.008);
   };
-  apply();
+  const apply = (immediate: boolean) => {
+    write(low.frequency, values.lowFreq ?? 80, immediate);
+    write(low.gain, values.lowGain ?? 0, immediate);
+    write(mid.frequency, values.midFreq ?? 1000, immediate);
+    write(mid.Q, values.midQ ?? 1, immediate);
+    write(mid.gain, values.midGain ?? 0, immediate);
+    write(high.frequency, values.highFreq ?? 8000, immediate);
+    write(high.gain, values.highGain ?? 0, immediate);
+  };
+  apply(true);
 
   return {
     kind: "eq3",
     input,
     output,
     params: PARAMS,
-    set: (id, v) => { values[id] = v; apply(); },
+    set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
-      dry.gain.value = b ? 1 : 0;
-      wet.gain.value = b ? 0 : 1;
+      dry.gain.setTargetAtTime(b ? 1 : 0, ctx.currentTime, 0.008);
+      wet.gain.setTargetAtTime(b ? 0 : 1, ctx.currentTime, 0.008);
     },
     dispose: () => {
       input.disconnect();

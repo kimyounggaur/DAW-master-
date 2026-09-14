@@ -32,26 +32,30 @@ export function createCompressor(ctxOverride?: BaseAudioContext): AudioDevice {
   const values: Record<string, number> = {};
   for (const p of PARAMS) values[p.id] = p.default;
 
-  const apply = () => {
-    comp.threshold.value = values.threshold ?? -18;
-    comp.ratio.value = values.ratio ?? 4;
-    comp.knee.value = values.knee ?? 30;
-    comp.attack.value = values.attack ?? 0.003;
-    comp.release.value = values.release ?? 0.25;
-    makeup.gain.value = Math.pow(10, (values.makeup ?? 0) / 20);
+  const write = (param: AudioParam, value: number, immediate: boolean) => {
+    if (immediate) param.value = value;
+    else param.setTargetAtTime(value, ctx.currentTime, 0.008);
   };
-  apply();
+  const apply = (immediate: boolean) => {
+    write(comp.threshold, values.threshold ?? -18, immediate);
+    write(comp.ratio, values.ratio ?? 4, immediate);
+    write(comp.knee, values.knee ?? 30, immediate);
+    write(comp.attack, values.attack ?? 0.003, immediate);
+    write(comp.release, values.release ?? 0.25, immediate);
+    write(makeup.gain, Math.pow(10, (values.makeup ?? 0) / 20), immediate);
+  };
+  apply(true);
 
   return {
     kind: "compressor",
     input,
     output,
     params: PARAMS,
-    set: (id, v) => { values[id] = v; apply(); },
+    set: (id, v) => { values[id] = v; apply(false); },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
-      dry.gain.value = b ? 1 : 0;
-      wet.gain.value = b ? 0 : 1;
+      dry.gain.setTargetAtTime(b ? 1 : 0, ctx.currentTime, 0.008);
+      wet.gain.setTargetAtTime(b ? 0 : 1, ctx.currentTime, 0.008);
     },
     dispose: () => {
       input.disconnect();
