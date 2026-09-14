@@ -10,6 +10,16 @@ interface Props {
 }
 
 const ROW_NAMES = ["Kick", "Snare", "HH-C", "HH-O", "Clap", "Tom-Lo", "Tom-Hi", "Perc"];
+const ROW_ARIA_NAMES = [
+  "킥",
+  "스네어",
+  "닫힌 하이햇",
+  "열린 하이햇",
+  "클랩",
+  "로우 톰",
+  "하이 톰",
+  "퍼커션",
+];
 
 function capturePointer(target: HTMLElement, pointerId: number): void {
   try {
@@ -70,38 +80,47 @@ export function StepSequencer({ clipId }: Props) {
     };
   }, [clipId]);
 
-  useEffect(() => () => {
-    const label = useHistoryStore.getState().groupLabel;
-    if (label.startsWith("스텝") || label === "스윙 조절") {
-      useHistoryStore.getState().endGroup();
-    }
-  }, []);
+  useEffect(
+    () => () => {
+      const label = useHistoryStore.getState().groupLabel;
+      if (label.startsWith("스텝") || label === "스윙 조절") {
+        useHistoryStore.getState().endGroup();
+      }
+    },
+    [],
+  );
 
-  const toggleStep = useCallback((row: number, step: number): void => {
-    const current = useProjectStore.getState().project.clips[clipId];
-    if (!current || current.type !== "pattern") return;
-    const steps = current.steps.map((cells, rowIndex) =>
-      rowIndex === row ? cells.map((cell) => ({ ...cell })) : cells,
-    );
-    const cell = steps[row]?.[step];
-    if (!cell) return;
-    useHistoryStore.getState().pushBefore("스텝 토글");
-    cell.on = !cell.on;
-    if (cell.on && cell.velocity === 0) cell.velocity = 0.8;
-    setSteps(clipId, steps);
-  }, [clipId, setSteps]);
+  const toggleStep = useCallback(
+    (row: number, step: number): void => {
+      const current = useProjectStore.getState().project.clips[clipId];
+      if (!current || current.type !== "pattern") return;
+      const steps = current.steps.map((cells, rowIndex) =>
+        rowIndex === row ? cells.map((cell) => ({ ...cell })) : cells,
+      );
+      const cell = steps[row]?.[step];
+      if (!cell) return;
+      useHistoryStore.getState().pushBefore("스텝 토글");
+      cell.on = !cell.on;
+      if (cell.on && cell.velocity === 0) cell.velocity = 0.8;
+      setSteps(clipId, steps);
+    },
+    [clipId, setSteps],
+  );
 
-  const setVelocity = useCallback((row: number, step: number, velocity: number): void => {
-    const current = useProjectStore.getState().project.clips[clipId];
-    if (!current || current.type !== "pattern") return;
-    const steps = current.steps.map((cells, rowIndex) =>
-      rowIndex === row ? cells.map((cell) => ({ ...cell })) : cells,
-    );
-    const cell = steps[row]?.[step];
-    if (!cell) return;
-    cell.velocity = Math.max(0.05, Math.min(1, velocity));
-    setSteps(clipId, steps);
-  }, [clipId, setSteps]);
+  const setVelocity = useCallback(
+    (row: number, step: number, velocity: number): void => {
+      const current = useProjectStore.getState().project.clips[clipId];
+      if (!current || current.type !== "pattern") return;
+      const steps = current.steps.map((cells, rowIndex) =>
+        rowIndex === row ? cells.map((cell) => ({ ...cell })) : cells,
+      );
+      const cell = steps[row]?.[step];
+      if (!cell) return;
+      cell.velocity = Math.max(0.05, Math.min(1, velocity));
+      setSteps(clipId, steps);
+    },
+    [clipId, setSteps],
+  );
 
   const selectRow = useCallback((row: number): void => setActiveRow(row), []);
 
@@ -122,9 +141,8 @@ export function StepSequencer({ clipId }: Props) {
   if (!clip || clip.type !== "pattern") return null;
 
   const gridClass = clip.stepCount === 32 ? `${s.grid} ${s.gridWide}` : s.grid;
-  const velocityClass = clip.stepCount === 32
-    ? `${s.velocityRow} ${s.velocityRowWide}`
-    : s.velocityRow;
+  const velocityClass =
+    clip.stepCount === 32 ? `${s.velocityRow} ${s.velocityRowWide}` : s.velocityRow;
   const stepsPerBeat = clip.stepCount === 16 ? 4 : 8;
 
   return (
@@ -146,6 +164,7 @@ export function StepSequencer({ clipId }: Props) {
             max={0.5}
             step={0.01}
             value={clip.swing}
+            aria-valuetext={`${Math.round(clip.swing * 100)} 퍼센트`}
             onPointerDown={() => useHistoryStore.getState().beginGroup("스윙 조절")}
             onPointerUp={() => useHistoryStore.getState().endGroup()}
             onPointerCancel={() => useHistoryStore.getState().endGroup()}
@@ -166,6 +185,7 @@ export function StepSequencer({ clipId }: Props) {
           <RowRender
             key={row}
             label={label}
+            ariaLabel={ROW_ARIA_NAMES[row] ?? `${row + 1}행`}
             row={row}
             active={row === activeRow}
             steps={clip.steps[row] ?? []}
@@ -194,6 +214,7 @@ export function StepSequencer({ clipId }: Props) {
 
 interface RowRenderProps {
   label: string;
+  ariaLabel: string;
   row: number;
   active: boolean;
   steps: readonly Step[];
@@ -209,6 +230,8 @@ const RowRender = memo(function RowRender(props: RowRenderProps) {
       <button
         type="button"
         className={`${s.rowLabel} ${s.rowButton} ${props.active ? s.activeRow : ""}`}
+        aria-label={`${props.ariaLabel} 행 선택`}
+        aria-pressed={props.active}
         onClick={() => props.onSelect(props.row)}
       >
         {props.row + 1}. {props.label}
@@ -228,14 +251,16 @@ const RowRender = memo(function RowRender(props: RowRenderProps) {
             data-step={step}
             role="gridcell"
             aria-pressed={on}
-            aria-label={`${props.label} ${step + 1}번 스텝`}
+            aria-label={`${props.ariaLabel} ${step + 1}번 스텝, ${on ? "켜짐" : "꺼짐"}`}
             onPointerDown={(event) => {
               if (event.button === 0) capturePointer(event.currentTarget, event.pointerId);
             }}
             onPointerUp={(event) => releasePointer(event.currentTarget, event.pointerId)}
             onPointerCancel={(event) => releasePointer(event.currentTarget, event.pointerId)}
             onClick={() => props.onToggle(props.row, step)}
-          />
+          >
+            <span aria-hidden="true">{on ? "●" : ""}</span>
+          </button>
         );
       })}
     </>
@@ -249,7 +274,12 @@ interface VelocityControlProps {
   onChange: (row: number, step: number, value: number) => void;
 }
 
-const VelocityControl = memo(function VelocityControl({ row, step, value, onChange }: VelocityControlProps) {
+const VelocityControl = memo(function VelocityControl({
+  row,
+  step,
+  value,
+  onChange,
+}: VelocityControlProps) {
   const pointerRef = useRef<number | null>(null);
 
   const applyPointer = (event: React.PointerEvent<HTMLDivElement>): void => {
@@ -286,6 +316,7 @@ const VelocityControl = memo(function VelocityControl({ row, step, value, onChan
       aria-valuemin={5}
       aria-valuemax={100}
       aria-valuenow={Math.round(value * 100)}
+      aria-valuetext={`${Math.round(value * 100)} 퍼센트`}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();

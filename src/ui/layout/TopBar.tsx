@@ -83,53 +83,77 @@ export function TopBar({ onExport }: TopBarProps) {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           spellCheck={false}
+          aria-label="프로젝트 이름"
         />
       </div>
 
       <div className={s.center}>
-        <button className={s.btn} onClick={onStop} title="정지하고 처음으로" aria-label="정지">
-          <Square size={14} />
+        <button
+          className={s.btn}
+          type="button"
+          onClick={onStop}
+          title="정지하고 처음으로"
+          aria-label="정지"
+        >
+          <Square size={14} aria-hidden="true" />
         </button>
         <button
           className={`${s.btn} ${isPlaying ? s.active : ""}`}
+          type="button"
           onClick={onTogglePlay}
           title="재생/일시정지 (Space)"
           aria-label={isPlaying ? "일시정지" : "재생"}
+          aria-pressed={isPlaying}
         >
-          {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+          {isPlaying ? (
+            <Pause size={14} aria-hidden="true" />
+          ) : (
+            <Play size={14} aria-hidden="true" />
+          )}
         </button>
         <button
-          className={`${s.btn} ${isRecording ? s.primary : ""}`}
+          className={`${s.btn} ${s.optionalControl} ${isRecording ? s.primary : ""}`}
+          type="button"
           onClick={onRecord}
           title="녹음"
           aria-label="녹음"
+          aria-pressed={isRecording}
         >
-          <Circle size={14} fill={isRecording ? "currentColor" : "none"} />
+          <Circle size={14} fill={isRecording ? "currentColor" : "none"} aria-hidden="true" />
         </button>
         <button
           className={`${s.btn} ${loopOn ? s.active : ""}`}
+          type="button"
           onClick={toggleLoop}
           title="루프"
           aria-label="루프"
+          aria-pressed={loopOn}
         >
-          <Repeat size={14} />
+          <Repeat size={14} aria-hidden="true" />
         </button>
         <button
-          className={`${s.btn} ${metroOn ? s.active : ""}`}
+          className={`${s.btn} ${s.optionalControl} ${metroOn ? s.active : ""}`}
+          type="button"
           onClick={toggleMetro}
           title="메트로놈"
           aria-label="메트로놈"
+          aria-pressed={metroOn}
         >
-          {metroOn ? <Bell size={14} /> : <BellOff size={14} />}
+          {metroOn ? (
+            <Bell size={14} aria-hidden="true" />
+          ) : (
+            <BellOff size={14} aria-hidden="true" />
+          )}
         </button>
 
         <div className={s.meta}>
           <span ref={positionRef} className={s.position}>
             1.1.1
           </span>
-          <div className={s.field}>
-            <span>BPM</span>
+          <div className={`${s.field} ${s.bpmField}`}>
+            <label htmlFor="project-bpm">BPM</label>
             <input
+              id="project-bpm"
               type="number"
               min={20}
               max={300}
@@ -142,12 +166,12 @@ export function TopBar({ onExport }: TopBarProps) {
               }}
             />
           </div>
-          <div className={s.field}>
+          <div className={`${s.field} ${s.secondaryField}`}>
             <span>
               {timeSig[0]}/{timeSig[1]}
             </span>
           </div>
-          <div className={s.field}>
+          <div className={`${s.field} ${s.secondaryField}`}>
             <span>
               {key.tonic} {key.scale}
             </span>
@@ -159,16 +183,17 @@ export function TopBar({ onExport }: TopBarProps) {
         <span className={s.saveIndicator} role="status" aria-live="polite">
           {saveStateLabel(saveState)}
         </span>
-        <button className={s.btn} title="공유" aria-label="공유">
-          <Share2 size={14} />
+        <button className={`${s.btn} ${s.share}`} type="button" title="공유" aria-label="공유">
+          <Share2 size={14} aria-hidden="true" />
         </button>
         <button
           className={s.btn}
+          type="button"
           title="오디오 내보내기"
           aria-label="오디오 내보내기"
           onClick={onExport}
         >
-          <Download size={14} />
+          <Download size={14} aria-hidden="true" />
         </button>
       </div>
     </div>

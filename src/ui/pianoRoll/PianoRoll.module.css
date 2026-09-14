@@ -5,6 +5,11 @@
   display: flex;
   flex-direction: column;
 }
+.root:focus-visible,
+.root:focus-within .overlayCanvas {
+  outline: 2px solid var(--focus-ring, var(--accent-2));
+  outline-offset: -2px;
+}
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -23,6 +28,7 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--fg-1);
+  touch-action: manipulation;
 }
 .tool:focus-visible,
 .field select:focus-visible,
@@ -33,7 +39,7 @@
 }
 .tool.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--fg-on-accent, var(--bg-0));
   border-color: var(--accent);
 }
 .field {
@@ -53,6 +59,17 @@
 .field input {
   width: 74px;
 }
+.precisionControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.compactHint {
+  display: none;
+  color: var(--fg-1);
+  font-weight: 600;
+}
 .meta {
   color: var(--fg-2);
   white-space: nowrap;
@@ -62,7 +79,9 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.spacer { flex: 1; }
+.spacer {
+  flex: 1;
+}
 .canvasWrap {
   position: relative;
   flex: 1;
@@ -91,4 +110,39 @@
   font-size: 10px;
   color: var(--fg-2);
   pointer-events: none;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (pointer: coarse) {
+  .tool,
+  .field select,
+  .field input {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px), (max-height: 520px) {
+  .toolbar {
+    min-height: 44px;
+    padding: 0 var(--space-2);
+  }
+  .precisionControls,
+  .meta,
+  .hint {
+    display: none;
+  }
+  .compactHint {
+    display: inline;
+  }
 }

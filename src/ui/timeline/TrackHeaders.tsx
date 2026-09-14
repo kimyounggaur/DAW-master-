@@ -19,6 +19,7 @@ export function TrackHeaders() {
         top: RULER_H,
         width: HEADER_W,
       }}
+      role="group"
       aria-label="트랙 헤더"
     >
       <div className={s.content} style={{ transform: `translateY(${-scrollY}px)` }}>
@@ -42,38 +43,44 @@ export function TrackHeaders() {
               />
               <div className={s.controls}>
                 <button
+                  type="button"
                   className={`${s.btn} ${t.mixer.muted ? s.muted : ""}`}
                   title="음소거"
+                  aria-label={`${t.name} 음소거 ${t.mixer.muted ? "켜짐" : "꺼짐"}`}
                   aria-pressed={t.mixer.muted}
                   onClick={(e) => {
                     e.stopPropagation();
                     updateMixer(t.id, { muted: !t.mixer.muted });
                   }}
                 >
-                  M
+                  {t.mixer.muted ? "M ✓" : "M"}
                 </button>
                 <button
+                  type="button"
                   className={`${s.btn} ${t.mixer.soloed ? s.soloed : ""}`}
                   title="솔로"
+                  aria-label={`${t.name} 솔로 ${t.mixer.soloed ? "켜짐" : "꺼짐"}`}
                   aria-pressed={t.mixer.soloed}
                   onClick={(e) => {
                     e.stopPropagation();
                     updateMixer(t.id, { soloed: !t.mixer.soloed });
                   }}
                 >
-                  S
+                  {t.mixer.soloed ? "S ✓" : "S"}
                 </button>
                 {(t.type === "audio" || t.type === "instrument" || t.type === "drum") && (
                   <button
-                    className={`${s.btn} ${t.mixer.armed ? s.armed : ""}`}
+                    type="button"
+                    className={`${s.btn} ${s.recordBtn} ${t.mixer.armed ? s.armed : ""}`}
                     title="녹음 대기"
+                    aria-label={`${t.name} 녹음 대기 ${t.mixer.armed ? "켜짐" : "꺼짐"}`}
                     aria-pressed={t.mixer.armed}
                     onClick={(e) => {
                       e.stopPropagation();
                       updateMixer(t.id, { armed: !t.mixer.armed });
                     }}
                   >
-                    R
+                    {t.mixer.armed ? "R ●" : "R"}
                   </button>
                 )}
               </div>
@@ -87,6 +94,11 @@ export function TrackHeaders() {
                     step={0.1}
                     value={t.mixer.volumeDb}
                     aria-label={`${t.name} 볼륨`}
+                    aria-valuetext={
+                      t.mixer.volumeDb <= -60
+                        ? "음소거 수준"
+                        : `${t.mixer.volumeDb.toFixed(1)} 데시벨`
+                    }
                     onChange={(e) => updateMixer(t.id, { volumeDb: Number(e.target.value) })}
                     onClick={(e) => e.stopPropagation()}
                   />
@@ -103,6 +115,13 @@ export function TrackHeaders() {
                     step={0.01}
                     value={t.mixer.pan}
                     aria-label={`${t.name} 팬`}
+                    aria-valuetext={
+                      t.mixer.pan === 0
+                        ? "가운데"
+                        : t.mixer.pan < 0
+                          ? `왼쪽 ${Math.round(Math.abs(t.mixer.pan) * 100)} 퍼센트`
+                          : `오른쪽 ${Math.round(t.mixer.pan * 100)} 퍼센트`
+                    }
                     onChange={(e) => updateMixer(t.id, { pan: Number(e.target.value) })}
                     onClick={(e) => e.stopPropagation()}
                   />

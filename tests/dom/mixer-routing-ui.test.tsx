@@ -25,7 +25,7 @@ describe("mixer routing controls", () => {
     useProjectStore.setState({
       project: makeProject({
         tracks: [
-          { id: "source", type: "audio", name: "Source" },
+          { id: "source", type: "audio", name: "Source", mixer: { volumeDb: -12 } },
           { id: "reverb", type: "bus", name: "Reverb" },
         ],
       }),
@@ -72,10 +72,10 @@ describe("mixer routing controls", () => {
       addButton?.click();
     });
 
-    expect(container.querySelector('[aria-label="Source send 대상"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="Source send 레벨 (dB)"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Source 센드 대상"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Source 센드 레벨 (dB)"]')).not.toBeNull();
     const position = container.querySelector<HTMLButtonElement>(
-      '[aria-label="Source send post-fader"]',
+      '[aria-label="Source 센드 페이더 후"]',
     );
     expect(position?.getAttribute("aria-pressed")).toBe("false");
 
@@ -88,7 +88,7 @@ describe("mixer routing controls", () => {
 
   it("toggles the protected master soft clipper", () => {
     const softClipper = container.querySelector<HTMLButtonElement>(
-      '[aria-label="Master soft clipper bypass"]',
+      '[aria-label="마스터 소프트 클리퍼 켜짐"]',
     );
     expect(softClipper?.getAttribute("aria-pressed")).toBe("false");
 
@@ -98,5 +98,40 @@ describe("mixer routing controls", () => {
       .getState()
       .project.tracks.find((track) => track.type === "master");
     expect(master?.mixer.softClipperBypass).toBe(true);
+  });
+
+  it("resets a channel fader with a touch double-tap", () => {
+    const fader = container.querySelector<HTMLElement>('[aria-label="Source 볼륨"]');
+    if (!fader) throw new Error("Source fader was not rendered");
+
+    act(() => {
+      for (const pointerId of [1, 2]) {
+        fader.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            button: 0,
+            pointerId,
+            pointerType: "touch",
+            clientX: 20,
+            clientY: 20,
+          }),
+        );
+        fader.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            button: 0,
+            pointerId,
+            pointerType: "touch",
+            clientX: 20,
+            clientY: 20,
+          }),
+        );
+      }
+    });
+
+    expect(
+      useProjectStore.getState().project.tracks.find((track) => track.id === "source")?.mixer
+        .volumeDb,
+    ).toBe(0);
   });
 });

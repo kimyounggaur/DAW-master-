@@ -1,0 +1,111 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: grid;
+  place-items: center;
+  padding: max(var(--space-4), env(safe-area-inset-top))
+    max(var(--space-4), env(safe-area-inset-right)) max(var(--space-4), env(safe-area-inset-bottom))
+    max(var(--space-4), env(safe-area-inset-left));
+  background: color-mix(in srgb, var(--bg-0) 88%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.dialog {
+  width: min(420px, 100%);
+  display: grid;
+  gap: var(--space-3);
+  justify-items: center;
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-dialog, 0 16px 48px color-mix(in srgb, var(--bg-0) 78%, transparent));
+  text-align: center;
+}
+
+.dialog h2,
+.dialog p {
+  margin: 0;
+}
+
+.dialog p {
+  color: var(--fg-1);
+}
+
+.heroIcon {
+  color: var(--accent);
+}
+
+.silentNotice {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-1);
+  background: var(--bg-2);
+  text-align: left;
+}
+
+.preference {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-0);
+}
+
+.preference legend {
+  padding: 0 var(--space-1);
+  color: var(--fg-1);
+  font-size: 11px;
+}
+
+.preference label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+
+.preference input[type="radio"] {
+  width: 20px;
+  height: 20px;
+}
+
+.dialog .error {
+  color: var(--danger);
+}
+
+.startButton {
+  min-width: 160px;
+  min-height: 44px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--fg-on-accent, var(--bg-0));
+  font-weight: 700;
+}
+
+@media (max-width: 420px) {
+  .dialog {
+    padding: var(--space-4);
+  }
+
+  .preference {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop {
+    backdrop-filter: none;
+  }
+}

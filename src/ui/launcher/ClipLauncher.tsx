@@ -52,14 +52,11 @@ export function ClipLauncher() {
       return;
     }
     useUiStore.getState().selectClip(clipId);
-    queueLaunch(
-      [{ trackId, clipId }],
-      { immediate: ev.ctrlKey || ev.metaKey, beatsPerBar },
-    );
+    queueLaunch([{ trackId, clipId }], { immediate: ev.ctrlKey || ev.metaKey, beatsPerBar });
   };
 
   return (
-    <div className={s.root}>
+    <div className={s.root} role="region" aria-label="클립 런처">
       <div className={s.grid} style={{ ["--cols" as string]: tracks.length }}>
         <div className={s.headerCell}>Scene</div>
         {tracks.map((t) => (
@@ -73,7 +70,13 @@ export function ClipLauncher() {
           <div key={scene.id} style={{ display: "contents" }}>
             <div className={s.sceneHeader}>
               <span>{scene.name}</span>
-              <button className={s.sceneLaunch} onClick={() => launchScene(sIdx)} title="씬 런치">
+              <button
+                type="button"
+                className={s.sceneLaunch}
+                onClick={() => launchScene(sIdx)}
+                title="씬 런치"
+                aria-label={`${scene.name} 전체 재생`}
+              >
                 ▶
               </button>
             </div>
@@ -82,13 +85,16 @@ export function ClipLauncher() {
               const clip = clipId ? clips[clipId] : null;
               const isPlaying = active[t.id]?.clipId === clipId && clipId != null;
               const isPending = pending[t.id]?.clipId === clipId && clipId != null;
-              const isMissing =
-                clip?.type === "audio" && missingSampleIds.has(clip.sampleId);
+              const isMissing = clip?.type === "audio" && missingSampleIds.has(clip.sampleId);
               return (
-                <div
+                <button
+                  type="button"
                   key={t.id + "-" + sIdx}
                   className={`${s.cell} ${clip ? s.filled : ""} ${isPlaying ? s.playing : ""} ${isPending ? s.pending : ""} ${isMissing ? s.missing : ""}`}
                   onClick={(ev) => onSlotClick(t.id, sIdx, ev)}
+                  aria-label={`${t.name}, ${scene.name}, ${clip?.name ?? "빈 슬롯"}${isPlaying ? ", 재생 중" : ""}${isPending ? ", 재생 대기 중" : ""}${isMissing ? ", 샘플 없음" : ""}`}
+                  aria-pressed={isPlaying}
+                  aria-busy={isPending}
                   title={
                     isMissing
                       ? `${clip.name} — 샘플 없음`
@@ -100,25 +106,25 @@ export function ClipLauncher() {
                   {clip ? (
                     <>
                       <span className={s.cellName}>{clip.name}</span>
+                      {isPlaying ? <span className={s.stateText}>▶ 재생</span> : null}
+                      {isPending ? <span className={s.stateText}>… 대기</span> : null}
                       {isMissing ? (
-                        <AlertTriangle
-                          className={s.missingIcon}
-                          size={14}
-                          aria-label="샘플 없음"
-                        />
+                        <AlertTriangle className={s.missingIcon} size={14} aria-label="샘플 없음" />
                       ) : null}
                     </>
                   ) : (
                     <span className={s.empty}>+</span>
                   )}
-                </div>
+                </button>
               );
             })}
             <div className={s.masterCol}>
               <button
+                type="button"
                 className={s.sceneLaunch}
                 style={{ width: "100%", borderRadius: 4 }}
                 onClick={() => queueStopAll(tracks.map((track) => track.id))}
+                aria-label={`${scene.name}의 모든 클립 정지`}
               >
                 Stop
               </button>

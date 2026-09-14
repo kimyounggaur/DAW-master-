@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { useTransportStore } from "@/state/transportStore";
@@ -6,6 +6,7 @@ import { TimelineCanvas, type HitResult } from "./TimelineCanvas";
 import { HEADER_W } from "./timelineGeom";
 import { attachClipDragHandler } from "./ClipDragHandler";
 import { TrackHeaders } from "./TrackHeaders";
+import { TimelineAccessibility } from "./TimelineAccessibility";
 import { putSample, getDecodedSample, getSampleMeta } from "@/storage/opfs";
 import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
@@ -38,6 +39,12 @@ export function Timeline() {
   const addTrack = useProjectStore((st) => st.addTrack);
   const setInstrument = useProjectStore((st) => st.setInstrument);
   const addClip = useProjectStore((st) => st.addClip);
+  const onAccessibilityFocus = useCallback(
+    (focus: Parameters<TimelineCanvas["setAccessibilityFocus"]>[0]) => {
+      tcRef.current?.setAccessibilityFocus(focus);
+    },
+    [],
+  );
 
   useEffect(() => {
     const background = backgroundCanvasRef.current;
@@ -55,8 +62,7 @@ export function Timeline() {
         getPositionBeats,
         subscribePosition,
         getSelectedClipIds: () => useUiStore.getState().selectedClipIds,
-        getMissingSampleIds: () =>
-          useMissingSamplesStore.getState().missingSampleIds,
+        getMissingSampleIds: () => useMissingSamplesStore.getState().missingSampleIds,
         getLoop: () => useTransportStore.getState().loop,
       },
     );
@@ -84,18 +90,17 @@ export function Timeline() {
         tc.invalidateContent();
       }
     });
-    const unsubMissingSamples = useMissingSamplesStore.subscribe(
-      (state, previous) => {
-        if (state.missingSampleIds !== previous.missingSampleIds) {
-          tc.invalidateContent();
-        }
-      },
-    );
+    const unsubMissingSamples = useMissingSamplesStore.subscribe((state, previous) => {
+      if (state.missingSampleIds !== previous.missingSampleIds) {
+        tc.invalidateContent();
+      }
+    });
 
     const ro = new ResizeObserver(() => tc.resize());
     if (containerRef.current) ro.observe(containerRef.current);
 
     const detach = attachClipDragHandler(overlay, tc, {
+      focusTarget: containerRef.current,
       onContextMenu: (e, hit) => {
         e.preventDefault();
         setCtxMenu({
@@ -365,6 +370,10 @@ export function Timeline() {
       onDrop={onDrop}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
+      role="application"
+      aria-label="타임라인 편집기"
+      aria-describedby="timeline-keyboard-help"
+      tabIndex={-1}
     >
       <canvas
         ref={backgroundCanvasRef}
@@ -382,10 +391,10 @@ export function Timeline() {
         ref={overlayCanvasRef}
         className={`${s.canvas} ${s.overlayCanvas}`}
         data-timeline-layer="overlay"
-        tabIndex={0}
-        role="application"
-        aria-label="타임라인 클립 편집 영역"
+        tabIndex={-1}
+        aria-hidden="true"
       />
+      <TimelineAccessibility onFocusChange={onAccessibilityFocus} />
       <TrackHeaders />
       <div className={s.addTrack}>
         <button className={s.addBtn} onClick={() => onAddTrack("instrument")}>
@@ -406,11 +415,14 @@ export function Timeline() {
           className={s.contextMenu}
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onClick={(e) => e.stopPropagation()}
+          role="menu"
+          aria-label="타임라인 작업 메뉴"
         >
           {ctxMenu.clipId && (
             <>
               <button
                 className={s.contextMenuItem}
+                role="menuitem"
                 onClick={() => {
                   const clipId = ctxMenu.clipId;
                   const clip = clipId ? useProjectStore.getState().project.clips[clipId] : null;
@@ -425,6 +437,7 @@ export function Timeline() {
               </button>
               <button
                 className={s.contextMenuItem}
+                role="menuitem"
                 onClick={() => {
                   if (ctxMenu.clipId) {
                     const project = useProjectStore.getState().project;
@@ -445,6 +458,7 @@ export function Timeline() {
               </button>
               <button
                 className={`${s.contextMenuItem} ${s.danger}`}
+                role="menuitem"
                 onClick={() => {
                   if (ctxMenu.clipId) {
                     useHistoryStore.getState().beginGroup("클립 삭제");
@@ -462,6 +476,7 @@ export function Timeline() {
           {ctxMenu.trackId && (
             <button
               className={`${s.contextMenuItem} ${s.danger}`}
+              role="menuitem"
               onClick={() => {
                 if (ctxMenu.trackId) useProjectStore.getState().removeTrack(ctxMenu.trackId);
                 setCtxMenu(null);
@@ -482,7 +497,7 @@ export function Timeline() {
           pointerEvents: "none",
         }}
       >
-        Ctrl+휠 줌 · Shift+휠 가로 스크롤 · 휠 세로 스크롤
+        한 손가락 스크롤 · 두 손가락 가로 확대 · 길게 눌러 메뉴
       </span>
     </div>
   );

@@ -1,0 +1,30 @@
+.rail {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--space-1);
+  background: var(--bg-1);
+}
+
+.rail button {
+  display: grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  padding: 0;
+  border-color: transparent;
+  color: var(--fg-1);
+}
+
+.rail button:hover,
+.rail button:focus-visible,
+.rail button.active {
+  border-color: var(--border);
+  background: var(--bg-2);
+  color: var(--accent);
+}
+
+.spacer {
+  flex: 1;
+}

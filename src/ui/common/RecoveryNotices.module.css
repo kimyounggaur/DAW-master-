@@ -13,10 +13,10 @@
 
 .notice {
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--warning, #f59e0b) 62%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--warning) 62%, var(--border));
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-1) 94%, var(--warning, #f59e0b));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  background: color-mix(in srgb, var(--bg-1) 94%, var(--warning));
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--bg-0) 66%, transparent);
   color: var(--fg-0);
   font-size: 12px;
   pointer-events: auto;
@@ -32,7 +32,7 @@
 
 .warningIcon {
   flex: 0 0 auto;
-  color: var(--warning, #f59e0b);
+  color: var(--warning);
 }
 
 .recoveryIcon {
@@ -115,7 +115,7 @@
 .primaryButton {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   padding: 4px 9px;
 }
 
@@ -164,7 +164,7 @@
 
 .issueList code {
   overflow: hidden;
-  color: var(--warning, #f59e0b);
+  color: var(--warning);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -260,12 +260,20 @@
 
 .faderTrack {
   position: relative;
-  width: 12px;
+  width: 44px;
+  background: transparent;
+  border: 0;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.faderTrack::before {
+  content: "";
+  position: absolute;
+  inset: 0 16px;
   background: var(--bg-1);
   border: 1px solid var(--border);
   border-radius: 6px;
-  cursor: ns-resize;
-  touch-action: none;
+  pointer-events: none;
 }
 
 .faderTrack:focus-visible {
@@ -275,8 +283,8 @@
 
 .faderThumb {
   position: absolute;
-  left: -3px;
-  right: -3px;
+  left: 11px;
+  width: 22px;
   height: 14px;
   background: var(--accent);
   border-radius: 2px;
@@ -299,13 +307,31 @@
 
 .msBtn {
   font-size: 9px;
-  width: 28px;
-  height: 20px;
+  min-width: 32px;
+  min-height: 28px;
   border: 1px solid var(--border);
   background: var(--bg-1);
   color: var(--fg-1);
   border-radius: 2px;
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .msBtn,
+  .addBus,
+  .addSend,
+  .sendPosition,
+  .removeSend,
+  .softClipper,
+  .insertSlot.empty {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .strip {
+    width: 148px;
+  }
 }
 
 .msBtn.on {

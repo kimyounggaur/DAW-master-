@@ -8,9 +8,16 @@ import { useProjectStore } from "@/state/projectStore";
 import { useUiStore, type SnapValue } from "@/state/uiStore";
 import type { TimelineCanvas, HitResult, TimelineGhostOverlay } from "./TimelineCanvas";
 import { buildLayout, HEADER_W, RULER_H, xToBeat } from "./timelineGeom";
+import {
+  draggedScroll,
+  resolveTimelinePinch,
+  type GesturePoint,
+  type TimelinePinchStart,
+} from "@/ui/common/pointerGestures";
 
 interface DragOpts {
-  onContextMenu: (event: MouseEvent, hit: HitResult) => void;
+  onContextMenu: (event: MouseEvent | PointerEvent, hit: HitResult) => void;
+  focusTarget?: HTMLElement | null;
 }
 
 export interface DragClipSnapshot {
@@ -58,8 +65,19 @@ type DragState =
       toggle: boolean;
       duplicate: boolean;
       createRequested: boolean;
+      startScrollX: number;
+      startScrollY: number;
+      longPressReady: boolean;
+      longPressTimer: number | null;
     })
   | (PointerBase & { kind: "scrubbing" })
+  | (PointerBase & {
+      kind: "panning";
+      startX: number;
+      startY: number;
+      startScrollX: number;
+      startScrollY: number;
+    })
   | (PointerBase & {
       kind: "moving";
       startX: number;
@@ -98,7 +116,14 @@ const DRAG_THRESHOLD_PX = 4;
 const MAGNET_THRESHOLD_PX = 6;
 const MOUSE_HANDLE_RADIUS_PX = 5;
 const TOUCH_HANDLE_RADIUS_PX = 12;
+const TOUCH_LONG_PRESS_MS = 450;
+const TOUCH_PAN_THRESHOLD_PX = 8;
 export const MIN_CLIP_LENGTH_BEATS = 0.25;
+
+interface PinchGesture {
+  pointerIds: readonly [number, number];
+  start: TimelinePinchStart;
+}
 
 export function isClipTrackCompatible(clipType: ClipType, trackType: TrackType): boolean {
   if (clipType === "audio") return trackType === "audio";
@@ -261,6 +286,9 @@ export function attachClipDragHandler(
   opts: DragOpts,
 ): () => void {
   let drag: DragState = { kind: "idle" };
+  let pinch: PinchGesture | null = null;
+  const touchPoints = new Map<number, GesturePoint>();
+  const suppressedTouchPointers = new Set<number>();
 
   const pointFromEvent = (event: PointerEvent | MouseEvent) => {
     const rect = canvas.getBoundingClientRect();
@@ -283,27 +311,83 @@ export function attachClipDragHandler(
     }
   };
 
+  const clearLongPress = (state: DragState = drag): void => {
+    if (state.kind !== "pressed" || state.longPressTimer === null) return;
+    window.clearTimeout(state.longPressTimer);
+    state.longPressTimer = null;
+  };
+
+  const armLongPress = (state: Extract<DragState, { kind: "pressed" }>): void => {
+    if (state.pointerType !== "touch") return;
+    state.longPressTimer = window.setTimeout(() => {
+      if (drag.kind !== "pressed" || drag.pointerId !== state.pointerId) return;
+      drag.longPressReady = true;
+      drag.longPressTimer = null;
+      canvas.style.cursor = drag.hit.kind === "clip" ? "grab" : "context-menu";
+    }, TOUCH_LONG_PRESS_MS);
+  };
+
+  const endPinch = (endedPointerId: number): void => {
+    const current = pinch;
+    pinch = null;
+    releasePointer(endedPointerId);
+    if (!current) return;
+    for (const pointerId of current.pointerIds) {
+      if (pointerId === endedPointerId || !touchPoints.has(pointerId)) continue;
+      suppressedTouchPointers.add(pointerId);
+      releasePointer(pointerId);
+    }
+  };
+
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || drag.kind !== "idle") return;
+    if (event.button !== 0) return;
     const { x, y } = pointFromEvent(event);
+    if (event.pointerType === "touch") {
+      touchPoints.set(event.pointerId, { x, y });
+      if (touchPoints.size >= 2) {
+        event.preventDefault();
+        if (drag.kind !== "idle") finishInteraction(false);
+        const entries = [...touchPoints.entries()].slice(0, 2);
+        const first = entries[0];
+        const second = entries[1];
+        if (!first || !second) return;
+        const ui = useUiStore.getState();
+        pinch = {
+          pointerIds: [first[0], second[0]],
+          start: {
+            first: first[1],
+            second: second[1],
+            zoomX: ui.zoomX,
+            scrollX: ui.scrollX,
+            contentInsetX: HEADER_W,
+          },
+        };
+        capturePointer(first[0]);
+        capturePointer(second[0]);
+        opts.focusTarget?.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (drag.kind !== "idle") return;
     const handleRadius =
       event.pointerType === "touch" ? TOUCH_HANDLE_RADIUS_PX : MOUSE_HANDLE_RADIUS_PX;
     const hit = timeline.hitTest(x, y, handleRadius);
     capturePointer(event.pointerId);
-    canvas.focus({ preventScroll: true });
+    (opts.focusTarget ?? canvas).focus({ preventScroll: true });
     event.preventDefault();
 
-    if (hit.kind === "ruler") {
+    if (hit.kind === "ruler" && event.pointerType !== "touch") {
       drag = { kind: "scrubbing", pointerId: event.pointerId };
       seekTo(hit.beat);
       return;
     }
-    if (hit.kind === "track-header") {
+    if (hit.kind === "track-header" && event.pointerType !== "touch") {
       useUiStore.getState().selectTrack(hit.trackId);
       releasePointer(event.pointerId);
       return;
     }
-    drag = {
+    const ui = useUiStore.getState();
+    const pressed: Extract<DragState, { kind: "pressed" }> = {
       kind: "pressed",
       pointerId: event.pointerId,
       startX: x,
@@ -314,11 +398,32 @@ export function attachClipDragHandler(
       toggle: event.ctrlKey || event.metaKey,
       duplicate: event.ctrlKey || event.metaKey,
       createRequested: event.altKey,
+      startScrollX: ui.scrollX,
+      startScrollY: ui.scrollY,
+      longPressReady: false,
+      longPressTimer: null,
     };
+    drag = pressed;
+    armLongPress(pressed);
   };
 
   const onPointerMove = (event: PointerEvent) => {
     const point = pointFromEvent(event);
+    if (event.pointerType === "touch" && touchPoints.has(event.pointerId)) {
+      touchPoints.set(event.pointerId, point);
+    }
+    if (pinch?.pointerIds.includes(event.pointerId)) {
+      const first = touchPoints.get(pinch.pointerIds[0]);
+      const second = touchPoints.get(pinch.pointerIds[1]);
+      if (!first || !second) return;
+      event.preventDefault();
+      const next = resolveTimelinePinch(pinch.start, first, second);
+      const ui = useUiStore.getState();
+      ui.setZoom(next.zoomX, undefined);
+      ui.setScroll(next.scrollX, undefined);
+      return;
+    }
+    if (suppressedTouchPointers.has(event.pointerId)) return;
     if (drag.kind === "idle") {
       updateIdleCursor(point.x, point.y, event.pointerType);
       return;
@@ -328,14 +433,38 @@ export function attachClipDragHandler(
 
     if (drag.kind === "pressed") {
       const distance = Math.hypot(point.x - drag.startX, point.y - drag.startY);
-      if (distance < DRAG_THRESHOLD_PX) return;
-      drag = promotePressedState(drag);
+      const threshold = drag.pointerType === "touch" ? TOUCH_PAN_THRESHOLD_PX : DRAG_THRESHOLD_PX;
+      if (distance < threshold) return;
+      if (drag.pointerType === "touch" && !(drag.hit.kind === "clip" && drag.longPressReady)) {
+        clearLongPress(drag);
+        drag = {
+          kind: "panning",
+          pointerId: drag.pointerId,
+          startX: drag.startX,
+          startY: drag.startY,
+          startScrollX: drag.startScrollX,
+          startScrollY: drag.startScrollY,
+        };
+        canvas.style.cursor = "grabbing";
+      } else {
+        clearLongPress(drag);
+        drag = promotePressedState(drag);
+      }
       if (drag.kind === "idle") return;
     }
 
     if (drag.kind === "scrubbing") {
       const ui = useUiStore.getState();
       seekTo(xToBeat(point.x, ui.zoomX, ui.scrollX));
+      return;
+    }
+    if (drag.kind === "panning") {
+      const next = draggedScroll(
+        { x: drag.startScrollX, y: drag.startScrollY },
+        { x: drag.startX, y: drag.startY },
+        point,
+      );
+      useUiStore.getState().setScroll(next.x, next.y);
       return;
     }
     if (drag.kind === "moving") {
@@ -370,7 +499,7 @@ export function attachClipDragHandler(
       const clip = useProjectStore.getState().project.clips[pressed.hit.clipId];
       if (!clip) return { kind: "idle" };
       const snapshot = snapshotClip(clip);
-      if (pressed.hit.handle !== "body") {
+      if (pressed.hit.handle !== "body" && pressed.pointerType !== "touch") {
         ensureSelectedForDrag(clip);
         useHistoryStore.getState().beginGroup("클립 길이 조정");
         canvas.style.cursor = "ew-resize";
@@ -538,17 +667,42 @@ export function attachClipDragHandler(
   };
 
   const onPointerUp = (event: PointerEvent) => {
+    if (event.pointerType === "touch") touchPoints.delete(event.pointerId);
+    if (pinch?.pointerIds.includes(event.pointerId)) {
+      event.preventDefault();
+      endPinch(event.pointerId);
+      return;
+    }
+    if (suppressedTouchPointers.delete(event.pointerId)) {
+      releasePointer(event.pointerId);
+      return;
+    }
     if (drag.kind === "idle" || event.pointerId !== drag.pointerId) return;
     event.preventDefault();
     finishInteraction(true, event);
   };
 
   const onPointerCancel = (event: PointerEvent) => {
+    if (event.pointerType === "touch") touchPoints.delete(event.pointerId);
+    if (pinch?.pointerIds.includes(event.pointerId)) {
+      endPinch(event.pointerId);
+      return;
+    }
+    if (suppressedTouchPointers.delete(event.pointerId)) {
+      releasePointer(event.pointerId);
+      return;
+    }
     if (drag.kind === "idle" || event.pointerId !== drag.pointerId) return;
     finishInteraction(false, event);
   };
 
   const onLostPointerCapture = (event: PointerEvent) => {
+    if (pinch?.pointerIds.includes(event.pointerId)) {
+      touchPoints.delete(event.pointerId);
+      endPinch(event.pointerId);
+      return;
+    }
+    if (suppressedTouchPointers.delete(event.pointerId)) return;
     if (drag.kind === "idle" || event.pointerId !== drag.pointerId) return;
     finishInteraction(false, event);
   };
@@ -557,9 +711,14 @@ export function attachClipDragHandler(
     if (drag.kind === "idle") return;
     const finished = drag;
     const pointerId = finished.pointerId;
+    clearLongPress(finished);
 
     if (commit && finished.kind === "pressed") {
-      commitClick(finished);
+      if (finished.pointerType === "touch" && finished.longPressReady && event) {
+        opts.onContextMenu(event, finished.hit);
+      } else {
+        commitClick(finished);
+      }
     } else if (commit && finished.kind === "moving") {
       commitMove(finished);
     } else if (commit && finished.kind === "resizing") {
@@ -589,6 +748,14 @@ export function attachClipDragHandler(
 
   const commitClick = (state: Extract<DragState, { kind: "pressed" }>) => {
     const ui = useUiStore.getState();
+    if (state.hit.kind === "ruler") {
+      seekTo(state.hit.beat);
+      return;
+    }
+    if (state.hit.kind === "track-header") {
+      ui.selectTrack(state.hit.trackId);
+      return;
+    }
     if (state.hit.kind === "clip") {
       const clip = useProjectStore.getState().project.clips[state.hit.clipId];
       if (!clip) return;
@@ -754,6 +921,11 @@ export function attachClipDragHandler(
   window.addEventListener("keydown", onKeyDown);
 
   return () => {
+    const capturedPinchPointers = pinch?.pointerIds ?? [];
+    pinch = null;
+    for (const pointerId of capturedPinchPointers) releasePointer(pointerId);
+    touchPoints.clear();
+    suppressedTouchPointers.clear();
     finishInteraction(false);
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);

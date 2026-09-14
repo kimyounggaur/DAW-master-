@@ -1,12 +1,10 @@
 import { memo, useRef } from "react";
-import type {
-  KeyboardEvent as ReactKeyboardEvent,
-  PointerEvent as ReactPointerEvent,
-} from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { Send, Track } from "@/model/track";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { Meter } from "@/ui/common/Meter";
+import { createDoubleTapDetector } from "@/ui/common/pointerGestures";
 import { DEVICE_LABELS } from "@/audio/devices/registry";
 import s from "./Mixer.module.css";
 
@@ -47,7 +45,7 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
   const updateSend = useProjectStore((state) => state.updateSend);
   const removeSend = useProjectStore((state) => state.removeSend);
   const targetExists = routingTargets.some((target) => target.id === send.targetTrackId);
-  const controlLabel = `${sourceTrack.name} send`;
+  const controlLabel = `${sourceTrack.name} 센드`;
 
   return (
     <div className={s.send} aria-label={controlLabel}>
@@ -63,9 +61,7 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
           }
           onClick={(event) => event.stopPropagation()}
         >
-          {!targetExists ? (
-            <option value={send.targetTrackId}>대상 없음</option>
-          ) : null}
+          {!targetExists ? <option value={send.targetTrackId}>대상 없음</option> : null}
           {routingTargets.map((target) => (
             <option key={target.id} value={target.id}>
               {target.name}
@@ -75,7 +71,7 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
         <button
           type="button"
           className={s.sendPosition}
-          aria-label={`${controlLabel} ${send.preFader ? "pre-fader" : "post-fader"}`}
+          aria-label={`${controlLabel} ${send.preFader ? "페이더 전" : "페이더 후"}`}
           aria-pressed={send.preFader}
           title={send.preFader ? "Pre-fader send" : "Post-fader send"}
           onClick={(event) => {
@@ -109,6 +105,9 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
           step={0.5}
           value={send.amountDb}
           aria-label={`${controlLabel} 레벨 (dB)`}
+          aria-valuetext={
+            send.amountDb > FADER_MIN_DB ? `${send.amountDb.toFixed(1)} 데시벨` : "음소거 수준"
+          }
           onChange={(event) =>
             updateSend(sourceTrack.id, send.targetTrackId, {
               amountDb: Number(event.target.value),
@@ -129,7 +128,13 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   const addSend = useProjectStore((state) => state.addSend);
   const upsertDevice = useProjectStore((state) => state.upsertDevice);
   const faderRef = useRef<HTMLDivElement | null>(null);
-  const activeFaderPointerRef = useRef<number | null>(null);
+  const activeFaderPointerRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const faderDoubleTapRef = useRef(createDoubleTapDetector());
 
   const isMaster = track.type === "master";
   const sendTargets = routingTargets.filter((target) => target.id !== track.id);
@@ -147,21 +152,46 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   const onFaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     event.preventDefault();
     event.stopPropagation();
-    activeFaderPointerRef.current = event.pointerId;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    activeFaderPointerRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      activeFaderPointerRef.current = null;
+      return;
+    }
     updateFaderFromClientY(event.clientY);
   };
 
   const onFaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (activeFaderPointerRef.current !== event.pointerId) return;
+    const pointer = activeFaderPointerRef.current;
+    if (!pointer || pointer.id !== event.pointerId) return;
+    event.preventDefault();
+    if (Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > 6) {
+      pointer.moved = true;
+      faderDoubleTapRef.current.reset();
+    }
     updateFaderFromClientY(event.clientY);
   };
 
   const stopFaderDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (activeFaderPointerRef.current !== event.pointerId) return;
+    const pointer = activeFaderPointerRef.current;
+    if (!pointer || pointer.id !== event.pointerId) return;
     activeFaderPointerRef.current = null;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (
+      event.type === "pointerup" &&
+      event.pointerType === "touch" &&
+      !pointer.moved &&
+      faderDoubleTapRef.current.push({ x: event.clientX, y: event.clientY, time: event.timeStamp })
+    ) {
+      updateMixer(track.id, { volumeDb: 0 });
     }
   };
 
@@ -219,7 +249,7 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
       </div>
 
       {!isMaster ? (
-        <div className={s.sends} aria-label={`${track.name} sends`}>
+        <div className={s.sends} aria-label={`${track.name} 센드`}>
           <div className={s.sectionTitle}>Sends</div>
           {track.mixer.sends.map((send) => (
             <SendControl
@@ -233,6 +263,11 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
             type="button"
             className={s.addSend}
             disabled={!nextSendTarget}
+            aria-label={
+              nextSendTarget
+                ? `${track.name}에서 ${nextSendTarget.name}(으)로 센드 추가`
+                : `${track.name}에 추가할 수 있는 센드 없음`
+            }
             title={nextSendTarget ? `Send to ${nextSendTarget.name}` : "사용 가능한 bus가 없습니다"}
             onClick={(event) => {
               event.stopPropagation();
@@ -248,7 +283,7 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
           <button
             type="button"
             className={`${s.softClipper} ${track.mixer.softClipperBypass ? s.bypassed : ""}`}
-            aria-label="Master soft clipper bypass"
+            aria-label={`마스터 소프트 클리퍼 ${track.mixer.softClipperBypass ? "꺼짐" : "켜짐"}`}
             aria-pressed={track.mixer.softClipperBypass ?? false}
             onClick={(event) => {
               event.stopPropagation();
@@ -271,7 +306,14 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
           max={1}
           step={0.01}
           value={track.mixer.pan}
-          aria-label={`${track.name} pan`}
+          aria-label={`${track.name} 팬`}
+          aria-valuetext={
+            track.mixer.pan === 0
+              ? "가운데"
+              : track.mixer.pan < 0
+                ? `왼쪽 ${Math.round(Math.abs(track.mixer.pan) * 100)} 퍼센트`
+                : `오른쪽 ${Math.round(track.mixer.pan * 100)} 퍼센트`
+          }
           onChange={(event) => updateMixer(track.id, { pan: Number(event.target.value) })}
           onClick={(event) => event.stopPropagation()}
         />
@@ -284,15 +326,20 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
           style={{ height: FADER_HEIGHT }}
           role="slider"
           tabIndex={0}
-          aria-label={`${track.name} volume`}
+          aria-label={`${track.name} 볼륨`}
           aria-valuemin={FADER_MIN_DB}
           aria-valuemax={FADER_MAX_DB}
           aria-valuenow={track.mixer.volumeDb}
-          aria-valuetext={formatDb(track.mixer.volumeDb)}
+          aria-valuetext={
+            track.mixer.volumeDb > FADER_MIN_DB
+              ? `${track.mixer.volumeDb.toFixed(1)} 데시벨`
+              : "음소거 수준"
+          }
           onPointerDown={onFaderPointerDown}
           onPointerMove={onFaderPointerMove}
           onPointerUp={stopFaderDrag}
           onPointerCancel={stopFaderDrag}
+          onLostPointerCapture={stopFaderDrag}
           onDoubleClick={() => updateMixer(track.id, { volumeDb: 0 })}
           onKeyDown={onFaderKeyDown}
         >
@@ -308,27 +355,27 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
           <button
             type="button"
             className={`${s.msBtn} ${track.mixer.muted ? s.on : ""}`}
-            aria-label={`${track.name} mute`}
+            aria-label={`${track.name} 음소거 ${track.mixer.muted ? "켜짐" : "꺼짐"}`}
             aria-pressed={track.mixer.muted}
             onClick={(event) => {
               event.stopPropagation();
               updateMixer(track.id, { muted: !track.mixer.muted });
             }}
           >
-            M
+            {track.mixer.muted ? "M ✓" : "M"}
           </button>
           {track.type !== "bus" ? (
             <button
               type="button"
               className={`${s.msBtn} ${s.solo} ${track.mixer.soloed ? s.on : ""}`}
-              aria-label={`${track.name} solo`}
+              aria-label={`${track.name} 솔로 ${track.mixer.soloed ? "켜짐" : "꺼짐"}`}
               aria-pressed={track.mixer.soloed}
               onClick={(event) => {
                 event.stopPropagation();
                 updateMixer(track.id, { soloed: !track.mixer.soloed });
               }}
             >
-              S
+              {track.mixer.soloed ? "S ✓" : "S"}
             </button>
           ) : null}
         </div>

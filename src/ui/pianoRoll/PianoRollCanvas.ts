@@ -2,6 +2,7 @@ import type { MidiClip } from "@/model/clip";
 import type { Note } from "@/model/note";
 import type { Pitch, Scale } from "@/model/project";
 import { setupHiDPI, clear, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
+import { isMotionFrameDue, prefersReducedMotion } from "@/ui/common/motionPreference";
 import { isPitchInScale, selectedNoteIdsInRect } from "./noteEditing";
 
 export interface PianoRollDeps {
@@ -45,10 +46,12 @@ export class PianoRollCanvas {
   private contentDirty = true;
   private overlayDirty = true;
   private rafId: number | null = null;
+  private lastMotionFrameMs: number | null = null;
   private unsubPosition: (() => void) | null = null;
   private positionBeat: number;
   private marquee: CanvasRect | null = null;
   private previewPitch: number | null = null;
+  private focusedNoteId: string | null = null;
   scrollX = 0;
   scrollY = NOTE_H * 32;
 
@@ -63,6 +66,9 @@ export class PianoRollCanvas {
     this.resize();
     this.unsubPosition = deps.subscribePosition((beat) => {
       this.positionBeat = beat;
+      const frameMs = performance.now();
+      if (!isMotionFrameDue(prefersReducedMotion(), this.lastMotionFrameMs, frameMs)) return;
+      this.lastMotionFrameMs = frameMs;
       this.overlayDirty = true;
       this.requestFrame();
     });
@@ -70,8 +76,9 @@ export class PianoRollCanvas {
   }
 
   resize(): void {
-    const rect = this.contentCanvas.parentElement?.getBoundingClientRect()
-      ?? this.contentCanvas.getBoundingClientRect();
+    const rect =
+      this.contentCanvas.parentElement?.getBoundingClientRect() ??
+      this.contentCanvas.getBoundingClientRect();
     if (rect.width === this.cssW && rect.height === this.cssH) return;
     this.cssW = rect.width;
     this.cssH = rect.height;
@@ -106,6 +113,13 @@ export class PianoRollCanvas {
   setPreviewPitch(pitch: number | null): void {
     if (this.previewPitch === pitch) return;
     this.previewPitch = pitch;
+    this.overlayDirty = true;
+    this.requestFrame();
+  }
+
+  setAccessibilityFocus(noteId: string | null): void {
+    if (this.focusedNoteId === noteId) return;
+    this.focusedNoteId = noteId;
     this.overlayDirty = true;
     this.requestFrame();
   }
@@ -261,6 +275,24 @@ export class PianoRollCanvas {
       );
       ctx.setLineDash([]);
     }
+
+    if (clip && this.focusedNoteId) {
+      const note = clip.notes.find((candidate) => candidate.id === this.focusedNoteId);
+      if (note) {
+        const rect = this.noteRect(note);
+        ctx.save();
+        ctx.strokeStyle = readCssVar("--focus-ring", readCssVar("--accent-2"));
+        ctx.lineWidth = 2;
+        ctx.setLineDash([3, 2]);
+        ctx.strokeRect(
+          rect.x - 2,
+          rect.y - 2,
+          Math.max(4, rect.width + 4),
+          Math.max(4, rect.height + 4),
+        );
+        ctx.restore();
+      }
+    }
   }
 
   private renderContent(): void {
@@ -321,7 +353,12 @@ export class PianoRollCanvas {
 
       for (const note of clip.notes) {
         const rect = this.noteRect(note);
-        if (rect.x + rect.width < KEY_W || rect.x > this.cssW || rect.y + rect.height < 0 || rect.y > velocityY) {
+        if (
+          rect.x + rect.width < KEY_W ||
+          rect.x > this.cssW ||
+          rect.y + rect.height < 0 ||
+          rect.y > velocityY
+        ) {
           continue;
         }
         drawNote(
@@ -372,7 +409,12 @@ function drawNote(
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
   ctx.strokeStyle = !inScale ? warningColor : selected ? "#fff" : "rgba(0,0,0,0.4)";
   ctx.lineWidth = !inScale ? 1.5 : 1;
-  ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(0, rect.width - 1), Math.max(0, rect.height - 1));
+  ctx.strokeRect(
+    rect.x + 0.5,
+    rect.y + 0.5,
+    Math.max(0, rect.width - 1),
+    Math.max(0, rect.height - 1),
+  );
   ctx.lineWidth = 1;
   if (!inScale && rect.width >= 6) {
     ctx.fillStyle = warningColor;

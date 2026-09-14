@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import type { Param } from "@/audio/devices/types";
+import { createDoubleTapDetector } from "./pointerGestures";
 
 interface Props {
   param: Param;
@@ -27,7 +28,14 @@ function paramRangeDenormalize(p: Param, n: number): number {
 }
 
 export function Knob({ param, value, onChange }: Props) {
-  const dragRef = useRef<{ pointerId: number; startY: number; startN: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startN: number;
+    moved: boolean;
+  } | null>(null);
+  const doubleTapRef = useRef(createDoubleTapDetector());
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
@@ -35,8 +43,10 @@ export function Knob({ param, value, onChange }: Props) {
     event.currentTarget.focus();
     dragRef.current = {
       pointerId: event.pointerId,
+      startX: event.clientX,
       startY: event.clientY,
       startN: paramRangeNormalize(param, value),
+      moved: false,
     };
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -48,13 +58,19 @@ export function Knob({ param, value, onChange }: Props) {
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 6) {
+      drag.moved = true;
+      doubleTapRef.current.reset();
+    }
     const dy = (event.clientY - drag.startY) / 200;
     const sensitivity = event.shiftKey ? 0.1 : 1;
     onChange(paramRangeDenormalize(param, drag.startN - dy * sensitivity));
   };
 
   const finishPointer = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (dragRef.current?.pointerId !== event.pointerId) return;
+    const drag = dragRef.current;
+    if (drag?.pointerId !== event.pointerId) return;
     dragRef.current = null;
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -62,6 +78,14 @@ export function Knob({ param, value, onChange }: Props) {
       }
     } catch {
       // The browser may have already released capture for a cancelled pointer.
+    }
+    if (
+      event.type === "pointerup" &&
+      event.pointerType === "touch" &&
+      !drag.moved &&
+      doubleTapRef.current.push({ x: event.clientX, y: event.clientY, time: event.timeStamp })
+    ) {
+      onChange(param.default);
     }
   };
 
@@ -86,6 +110,7 @@ export function Knob({ param, value, onChange }: Props) {
   const norm = paramRangeNormalize(param, value);
   const rot = -135 + norm * 270;
   const decimals = Math.abs(value) < 10 ? 2 : Math.abs(value) < 100 ? 1 : 0;
+  const valueText = formatAccessibleValue(value, decimals, param.unit);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
@@ -93,11 +118,11 @@ export function Knob({ param, value, onChange }: Props) {
         title={param.label}
         role="slider"
         tabIndex={0}
-        aria-label={param.label}
+        aria-label={`${param.label} 노브`}
         aria-valuemin={param.min}
         aria-valuemax={param.max}
         aria-valuenow={value}
-        aria-valuetext={`${value.toFixed(decimals)}${param.unit ?? ""}`}
+        aria-valuetext={valueText}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={finishPointer}
@@ -107,8 +132,8 @@ export function Knob({ param, value, onChange }: Props) {
         onKeyDown={onKeyDown}
         style={{
           position: "relative",
-          width: 38,
-          height: 38,
+          width: 44,
+          height: 44,
           background: "var(--bg-1)",
           border: "1px solid var(--border)",
           borderRadius: "50%",
@@ -124,7 +149,7 @@ export function Knob({ param, value, onChange }: Props) {
             height: 14,
             background: "var(--accent)",
             left: "calc(50% - 1px)",
-            top: 4,
+            top: 7,
             transformOrigin: "1px 14px",
             transform: `rotate(${rot}deg)`,
           }}
@@ -137,4 +162,15 @@ export function Knob({ param, value, onChange }: Props) {
       </span>
     </div>
   );
+}
+
+function formatAccessibleValue(value: number, decimals: number, unit?: string): string {
+  const localizedUnit: Record<string, string> = {
+    dB: "데시벨",
+    Hz: "헤르츠",
+    ms: "밀리초",
+    "%": "퍼센트",
+  };
+  const suffix = unit ? (localizedUnit[unit] ?? unit) : "";
+  return `${value.toFixed(decimals)}${suffix ? ` ${suffix}` : ""}`;
 }

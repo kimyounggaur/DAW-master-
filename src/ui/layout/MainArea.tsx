@@ -3,6 +3,8 @@ import { useUiStore, type MainView, type SnapValue } from "@/state/uiStore";
 import { Timeline } from "@/ui/timeline/Timeline";
 import { ClipLauncher } from "@/ui/launcher/ClipLauncher";
 import { Mixer } from "@/ui/mixer/Mixer";
+import { BottomPanel } from "./BottomPanel";
+import type { LayoutMode } from "@/ui/responsive/layoutMode";
 import s from "./MainArea.module.css";
 
 const VIEWS: { id: MainView; label: string }[] = [
@@ -17,31 +19,48 @@ const SNAP_OPTIONS: { id: SnapValue; label: string }[] = [
   { id: "1/16", label: "1/16" },
 ];
 
-export function MainArea() {
+interface MainAreaProps {
+  layoutMode?: LayoutMode;
+}
+
+export function MainArea({ layoutMode: layoutModeOverride }: MainAreaProps) {
   const view = useUiStore((st) => st.mainView);
   const setView = useUiStore((st) => st.setMainView);
   const snap = useUiStore((st) => st.snap);
   const setSnap = useUiStore((st) => st.setSnap);
   const zoomX = useUiStore((st) => st.zoomX);
   const setZoom = useUiStore((st) => st.setZoom);
+  const storedLayoutMode = useUiStore((state) => state.layoutMode);
+  const compactView = useUiStore((state) => state.compactView);
+  const layoutMode = layoutModeOverride ?? storedLayoutMode;
+  const activeView = layoutMode === "compact" ? compactView : view;
 
   return (
     <div className={s.root}>
       <div className={s.tabs}>
-        {VIEWS.map((v) => (
-          <button
-            key={v.id}
-            className={`${s.tab} ${view === v.id ? s.active : ""}`}
-            onClick={() => setView(v.id)}
-          >
-            {v.label}
-          </button>
-        ))}
+        <div className={s.tabList} role="tablist" aria-label="주 작업 화면">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              role="tab"
+              aria-selected={view === v.id}
+              aria-controls="main-workspace-panel"
+              className={`${s.tab} ${view === v.id ? s.active : ""}`}
+              onClick={() => setView(v.id)}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
         <div className={s.spacer} />
-        {view === "timeline" && (
+        {view === "timeline" ? (
           <>
-            <label style={{ fontSize: 11, color: "var(--fg-2)" }}>스냅</label>
+            <label className={s.snapLabel} htmlFor="timeline-snap">
+              스냅
+            </label>
             <select
+              id="timeline-snap"
               className={s.snap}
               value={snap}
               onChange={(e) => setSnap(e.target.value as SnapValue)}
@@ -53,20 +72,44 @@ export function MainArea() {
               ))}
             </select>
             <div className={s.zoomBtns}>
-              <button className={s.iconBtn} onClick={() => setZoom(zoomX / 1.25)} aria-label="줌 아웃">
+              <button
+                className={s.iconBtn}
+                type="button"
+                onClick={() => setZoom(zoomX / 1.25)}
+                aria-label="줌 아웃"
+              >
                 <ZoomOut size={12} />
               </button>
-              <button className={s.iconBtn} onClick={() => setZoom(zoomX * 1.25)} aria-label="줌 인">
+              <button
+                className={s.iconBtn}
+                type="button"
+                onClick={() => setZoom(zoomX * 1.25)}
+                aria-label="줌 인"
+              >
                 <ZoomIn size={12} />
               </button>
             </div>
           </>
-        )}
+        ) : null}
       </div>
-      <div className={s.content}>
-        {view === "timeline" && <Timeline />}
-        {view === "launcher" && <ClipLauncher />}
-        {view === "mixer" && <Mixer />}
+      <div
+        className={s.content}
+        id="main-workspace-panel"
+        role="tabpanel"
+        aria-label={
+          activeView === "timeline"
+            ? "타임라인"
+            : activeView === "launcher"
+              ? "클립 런처"
+              : activeView === "mixer"
+                ? "믹서"
+                : "클립 에디터"
+        }
+      >
+        {activeView === "timeline" ? <Timeline /> : null}
+        {activeView === "launcher" ? <ClipLauncher /> : null}
+        {activeView === "mixer" ? <Mixer /> : null}
+        {activeView === "editor" ? <BottomPanel embedded /> : null}
       </div>
     </div>
   );

@@ -18,10 +18,14 @@ export function LeftBrowser() {
 
   return (
     <div className={s.root}>
-      <div className={s.tabs}>
+      <div className={s.tabs} role="tablist" aria-label="브라우저 종류">
         {TABS.map((t) => (
           <button
             key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls="browser-content"
             className={`${s.tab} ${tab === t.id ? s.active : ""}`}
             onClick={() => setTab(t.id)}
           >
@@ -29,11 +33,16 @@ export function LeftBrowser() {
           </button>
         ))}
       </div>
-      <div className={s.content}>
-        {tab === "samples" && <SamplesPanel />}
-        {tab === "instruments" && <InstrumentsPanel />}
-        {tab === "effects" && <EffectsPanel />}
-        {tab === "templates" && <TemplatesPanel />}
+      <div
+        className={s.content}
+        id="browser-content"
+        role="tabpanel"
+        aria-label={TABS.find((item) => item.id === tab)?.label}
+      >
+        {tab === "samples" ? <SamplesPanel /> : null}
+        {tab === "instruments" ? <InstrumentsPanel /> : null}
+        {tab === "effects" ? <EffectsPanel /> : null}
+        {tab === "templates" ? <TemplatesPanel /> : null}
       </div>
     </div>
   );
@@ -91,15 +100,17 @@ function SamplesPanel() {
       )}
       <input
         ref={fileInput}
+        className={s.fileInput}
         type="file"
         accept="audio/*"
         multiple
-        style={{ display: "none" }}
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={onPick}
       />
-      <div className={s.upload} onClick={() => fileInput.current?.click()}>
+      <button className={s.upload} type="button" onClick={() => fileInput.current?.click()}>
         + 오디오 파일 가져오기
-      </div>
+      </button>
     </>
   );
 }
@@ -171,7 +182,7 @@ function TemplatesPanel() {
   return (
     <>
       <div className={s.section}>템플릿</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div className={s.templateList}>
         <TemplateRow id="lofi" name="Lo-fi Beat" desc="90 BPM A minor" onLoad={showToast} />
         <TemplateRow id="pop" name="Pop Loop" desc="110 BPM C major" onLoad={showToast} />
         <TemplateRow id="edm" name="EDM Drop" desc="128 BPM F minor" onLoad={showToast} />
@@ -194,7 +205,8 @@ function TemplateRow({
   onLoad: (msg: string, kind?: "info" | "error" | "success") => void;
 }) {
   return (
-    <div
+    <button
+      type="button"
       className={s.item}
       onClick={async () => {
         const { buildTemplate } = await import("@/ui/onboarding/templates");
@@ -207,6 +219,6 @@ function TemplateRow({
     >
       <span className={s.name}>{name}</span>
       <span className={s.meta}>{desc}</span>
-    </div>
+    </button>
   );
 }

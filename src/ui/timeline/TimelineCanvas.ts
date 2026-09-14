@@ -2,14 +2,12 @@ import type { Project } from "@/model/project";
 import type { Clip } from "@/model/clip";
 import type { Track } from "@/model/track";
 import { setupHiDPI, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
+import { isMotionFrameDue, prefersReducedMotion } from "@/ui/common/motionPreference";
 import { buildLayout, HEADER_W, RULER_H, beatToX, xToBeat, getTrackAtY } from "./timelineGeom";
 import { beatsToBarPos } from "@/model/time";
 import { getPeaksSync, onPeaksReady, preloadPeaks } from "@/storage/peakCache";
 import { getVisibleWaveformRange, waveformCanvasCache } from "./waveformCanvasCache";
-import {
-  drawMissingSampleOverlay,
-  MISSING_SAMPLE_LABEL,
-} from "./missingSampleDrawing";
+import { drawMissingSampleOverlay, MISSING_SAMPLE_LABEL } from "./missingSampleDrawing";
 
 export interface TimelineDeps {
   getProject: () => Project;
@@ -57,6 +55,11 @@ export interface TimelineDropOverlay extends TimelineGhostOverlay {
   readonly fullTrack?: boolean;
 }
 
+export interface TimelineAccessibilityFocus {
+  readonly trackId: string;
+  readonly clipId: string | null;
+}
+
 export type HitResult =
   | { kind: "empty"; trackId: string | null; beat: number }
   | { kind: "ruler"; beat: number }
@@ -69,13 +72,16 @@ export class TimelineCanvas {
   private overlayCtx: CanvasRenderingContext2D;
   private backgroundDirty = true;
   private contentDirty = true;
+  private overlayDirty = true;
   private cssW = 0;
   private cssH = 0;
   private positionBeat: number;
   private dragOverlay: TimelineDragOverlay | null = null;
   private dropOverlay: TimelineDropOverlay | null = null;
+  private accessibilityFocus: TimelineAccessibilityFocus | null = null;
   private dimmedClipIds = new Set<string>();
   private rafId: number | null = null;
+  private lastOverlayFrameMs: number | null = null;
   private unsubPeaks: (() => void) | null = null;
   private unsubPosition: (() => void) | null = null;
 
@@ -112,20 +118,24 @@ export class TimelineCanvas {
   invalidate(): void {
     this.backgroundDirty = true;
     this.contentDirty = true;
+    this.overlayDirty = true;
   }
 
   invalidateBackground(): void {
     this.backgroundDirty = true;
+    this.overlayDirty = true;
   }
 
   invalidateContent(): void {
     this.contentDirty = true;
+    this.overlayDirty = true;
   }
 
   /** Zoom and scroll change the projection of both retained layers. */
   invalidateViewport(): void {
     this.backgroundDirty = true;
     this.contentDirty = true;
+    this.overlayDirty = true;
   }
 
   setDragOverlay(overlay: TimelineDragOverlay | null): void {
@@ -135,10 +145,17 @@ export class TimelineCanvas {
       this.invalidateContent();
     }
     this.dragOverlay = overlay;
+    this.overlayDirty = true;
   }
 
   setDropOverlay(overlay: TimelineDropOverlay | null): void {
     this.dropOverlay = overlay;
+    this.overlayDirty = true;
+  }
+
+  setAccessibilityFocus(focus: TimelineAccessibilityFocus | null): void {
+    this.accessibilityFocus = focus;
+    this.overlayDirty = true;
   }
 
   getTrackAtViewportY(y: number): Track | null {
@@ -193,7 +210,7 @@ export class TimelineCanvas {
     return { kind: "empty", trackId: track.id, beat };
   }
 
-  private loop = (): void => {
+  private loop = (frameMs = performance.now()): void => {
     if (this.backgroundDirty) {
       this.renderBackground();
       this.backgroundDirty = false;
@@ -202,7 +219,14 @@ export class TimelineCanvas {
       this.renderContent();
       this.contentDirty = false;
     }
-    this.renderOverlay();
+    if (
+      this.overlayDirty ||
+      isMotionFrameDue(prefersReducedMotion(), this.lastOverlayFrameMs, frameMs)
+    ) {
+      this.renderOverlay();
+      this.overlayDirty = false;
+      this.lastOverlayFrameMs = frameMs;
+    }
     this.rafId = requestAnimationFrame(this.loop);
   };
 
@@ -312,6 +336,7 @@ export class TimelineCanvas {
     }
     this.renderDropOverlay(ctx, zoomX, scrollX);
     this.renderDragOverlay(ctx, zoomX, scrollX);
+    this.renderAccessibilityFocus(ctx, zoomX, scrollX);
 
     const x = beatToX(this.positionBeat, zoomX, scrollX);
     if (x < HEADER_W - 1 || x > this.cssW) return;
@@ -357,6 +382,41 @@ export class TimelineCanvas {
     const overlay = this.dropOverlay;
     if (!overlay) return;
     this.renderGhost(ctx, overlay, zoomX, scrollX, overlay.fullTrack ?? false);
+  }
+
+  private renderAccessibilityFocus(
+    ctx: CanvasRenderingContext2D,
+    zoomX: number,
+    scrollX: number,
+  ): void {
+    const focus = this.accessibilityFocus;
+    if (!focus) return;
+    const project = this.deps.getProject();
+    const track = project.tracks.find((candidate) => candidate.id === focus.trackId);
+    if (!track) return;
+    const trackTop =
+      (buildLayout(project).trackTops.get(track.id) ?? RULER_H) - this.deps.getScrollY();
+    let left = HEADER_W + 2;
+    let width = Math.max(0, this.cssW - HEADER_W - 4);
+    let top = trackTop + 2;
+    let height = Math.max(0, track.height - 4);
+    if (focus.clipId) {
+      const clip = project.clips[focus.clipId];
+      if (!clip) return;
+      const startX = beatToX(clip.startBeat, zoomX, scrollX);
+      const endX = beatToX(clip.startBeat + clip.lengthBeats, zoomX, scrollX);
+      left = Math.max(HEADER_W + 2, startX + 2);
+      width = Math.max(0, Math.min(this.cssW - 2, endX - 2) - left);
+      top = trackTop + 5;
+      height = Math.max(0, track.height - 10);
+    }
+    if (width <= 0 || height <= 0 || top >= this.cssH || top + height <= RULER_H) return;
+    ctx.save();
+    ctx.strokeStyle = readCssVar("--focus-ring", readCssVar("--accent-2"));
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(left, top, width, height);
+    ctx.restore();
   }
 
   private renderGhost(

@@ -1,16 +1,30 @@
 .root {
   display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
   flex-direction: column;
   height: 100%;
 }
 .tabs {
   display: flex;
+  flex: 0 0 36px;
+  min-width: 0;
   border-bottom: 1px solid var(--border);
   background: var(--bg-1);
   height: 36px;
   align-items: center;
   padding-left: var(--space-2);
   gap: var(--space-2);
+}
+.tabList {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.snapLabel {
+  color: var(--fg-2);
+  font-size: 11px;
 }
 .tab {
   padding: 6px 14px;
@@ -68,5 +82,17 @@
 .content {
   flex: 1;
   position: relative;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .tabs {
+    display: none;
+  }
+
+  .content {
+    width: 100%;
+  }
 }

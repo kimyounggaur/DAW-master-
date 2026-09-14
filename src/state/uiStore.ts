@@ -1,4 +1,16 @@
 import { create } from "zustand";
+import {
+  clampPanelSize,
+  persistLayoutPreferences,
+  readLayoutPreferences,
+  type ResizablePanel,
+} from "@/ui/responsive/layoutPreferences";
+import {
+  getBrowserLayoutMode,
+  type CompactView,
+  type LayoutMode,
+  type OverlayPanel,
+} from "@/ui/responsive/layoutMode";
 
 export type SnapValue = "bar" | "beat" | "1/16";
 export type MainView = "timeline" | "launcher" | "mixer";
@@ -20,6 +32,12 @@ export interface UiState {
   bottomTab: BottomTab;
   leftTab: LeftTab;
   bottomVisible: boolean;
+  layoutMode: LayoutMode;
+  compactView: CompactView;
+  overlayPanel: OverlayPanel | null;
+  leftPanelWidth: number;
+  rightPanelWidth: number;
+  bottomPanelHeight: number;
   saveState: SaveState;
   toast: { id: number; message: string; kind: "info" | "error" | "success" } | null;
   selectTrack: (id: string | null) => void;
@@ -33,12 +51,18 @@ export interface UiState {
   setBottomTab: (t: BottomTab) => void;
   setLeftTab: (t: LeftTab) => void;
   setBottomVisible: (v: boolean) => void;
+  setLayoutMode: (mode: LayoutMode) => void;
+  setCompactView: (view: CompactView) => void;
+  setOverlayPanel: (panel: OverlayPanel | null) => void;
+  setPanelSize: (panel: ResizablePanel, value: number) => void;
+  persistPanelSizes: () => void;
   setSaveState: (state: SaveState) => void;
   showToast: (message: string, kind?: "info" | "error" | "success") => void;
   clearToast: () => void;
 }
 
 let toastCounter = 0;
+const storedLayout = readLayoutPreferences();
 
 function updateSelection(
   current: ReadonlySet<string>,
@@ -61,9 +85,7 @@ function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 }
 
 /** The last selected clip is the one shown in single-item editors. */
-export function primarySelectedClipId(
-  state: Pick<UiState, "selectedClipIds">,
-): string | null {
+export function primarySelectedClipId(state: Pick<UiState, "selectedClipIds">): string | null {
   let primary: string | null = null;
   for (const id of state.selectedClipIds) primary = id;
   return primary;
@@ -82,6 +104,10 @@ export const useUiStore = create<UiState>()((set) => ({
   bottomTab: "device",
   leftTab: "samples",
   bottomVisible: true,
+  layoutMode: getBrowserLayoutMode(),
+  compactView: "launcher",
+  overlayPanel: null,
+  ...storedLayout,
   saveState: "idle",
   toast: null,
 
@@ -93,11 +119,7 @@ export const useUiStore = create<UiState>()((set) => ({
     }),
   selectClip: (id, mode = "replace") =>
     set((state) => {
-      const selectedClipIds = updateSelection(
-        state.selectedClipIds,
-        id === null ? [] : [id],
-        mode,
-      );
+      const selectedClipIds = updateSelection(state.selectedClipIds, id === null ? [] : [id], mode);
       return setsEqual(selectedClipIds, state.selectedClipIds)
         ? state
         : { selectedClipIds, selectedNoteIds: new Set<string>() };
@@ -112,9 +134,7 @@ export const useUiStore = create<UiState>()((set) => ({
   selectNotes: (ids, mode) =>
     set((state) => {
       const selectedNoteIds = updateSelection(state.selectedNoteIds, ids, mode);
-      return setsEqual(selectedNoteIds, state.selectedNoteIds)
-        ? state
-        : { selectedNoteIds };
+      return setsEqual(selectedNoteIds, state.selectedNoteIds) ? state : { selectedNoteIds };
     }),
   setZoom: (x, y) =>
     set((s) => ({
@@ -131,12 +151,32 @@ export const useUiStore = create<UiState>()((set) => ({
   setBottomTab: (t) => set({ bottomTab: t, bottomVisible: true }),
   setLeftTab: (t) => set({ leftTab: t }),
   setBottomVisible: (v) => set({ bottomVisible: v }),
+  setLayoutMode: (layoutMode) =>
+    set((state) => (state.layoutMode === layoutMode ? state : { layoutMode, overlayPanel: null })),
+  setCompactView: (compactView) =>
+    set(compactView === "editor" ? { compactView } : { compactView, mainView: compactView }),
+  setOverlayPanel: (overlayPanel) => set({ overlayPanel }),
+  setPanelSize: (panel, value) =>
+    set(() => {
+      const size = clampPanelSize(panel, value);
+      if (panel === "left") return { leftPanelWidth: size };
+      if (panel === "right") return { rightPanelWidth: size };
+      return { bottomPanelHeight: size };
+    }),
+  persistPanelSizes: () => {
+    const state = useUiStore.getState();
+    persistLayoutPreferences({
+      leftPanelWidth: state.leftPanelWidth,
+      rightPanelWidth: state.rightPanelWidth,
+      bottomPanelHeight: state.bottomPanelHeight,
+    });
+  },
   setSaveState: (saveState) => set({ saveState }),
   showToast: (message, kind = "info") => {
     const id = ++toastCounter;
     set({ toast: { id, message, kind } });
     setTimeout(() => {
-      const cur = (useUiStore.getState().toast);
+      const cur = useUiStore.getState().toast;
       if (cur && cur.id === id) set({ toast: null });
     }, 4000);
   },

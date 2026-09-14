@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { AudioStartOverlay } from "./common/AudioStartOverlay";
 import { ExportDialog } from "./common/ExportDialog";
 import { ProjectFileOverlay } from "./common/ProjectFileOverlay";
 import { RecoveryNotices } from "./common/RecoveryNotices";
@@ -9,8 +10,15 @@ import { LeftBrowser } from "./layout/LeftBrowser";
 import { RightInspector } from "./layout/RightInspector";
 import { BottomPanel } from "./layout/BottomPanel";
 import { MainArea } from "./layout/MainArea";
+import { MediumRail } from "./responsive/MediumRail";
+import { MobileNavigation } from "./responsive/MobileNavigation";
+import { PanelResizeHandle } from "./responsive/PanelResizeHandle";
+import { ResponsivePanelSheet } from "./responsive/ResponsivePanelSheet";
+import { useResponsiveLayout } from "./responsive/useResponsiveLayout";
+import { PANEL_SIZE_RANGES } from "./responsive/layoutPreferences";
 import { useUiStore } from "@/state/uiStore";
 import { engine } from "@/audio/engine";
+import { installMobileAudioLifecycle } from "@/audio/mobileAudioLifecycle";
 import { startTransportClock, stopTransportClock } from "@/audio/transport";
 import { startScheduler, stopScheduler, resyncScheduleAt } from "@/audio/scheduler";
 import { installMetronome } from "@/audio/metronome";
@@ -42,7 +50,16 @@ export function App() {
   if (PERF_ENABLED) recordRender("App");
   const toast = useUiStore((st) => st.toast);
   const bottomVisible = useUiStore((st) => st.bottomVisible);
+  const overlayPanel = useUiStore((state) => state.overlayPanel);
+  const setOverlayPanel = useUiStore((state) => state.setOverlayPanel);
+  const leftPanelWidth = useUiStore((state) => state.leftPanelWidth);
+  const rightPanelWidth = useUiStore((state) => state.rightPanelWidth);
+  const bottomPanelHeight = useUiStore((state) => state.bottomPanelHeight);
+  const setPanelSize = useUiStore((state) => state.setPanelSize);
+  const persistPanelSizes = useUiStore((state) => state.persistPanelSizes);
   const mainView = useUiStore((st) => st.mainView);
+  const compactView = useUiStore((state) => state.compactView);
+  const layoutMode = useResponsiveLayout();
   const [exportOpen, setExportOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
 
@@ -56,6 +73,7 @@ export function App() {
     const stopLauncherController = installLauncherController();
     const stopSamplePrefetch = installSamplePrefetch();
     const stopProjectFileSession = installProjectFileSession();
+    const stopMobileAudioLifecycle = installMobileAudioLifecycle();
     const unsubAudioClipEdits = subscribeAudioClipEditLifecycle();
     void loadSampleMetadata();
     let disposed = false;
@@ -88,6 +106,7 @@ export function App() {
       stopLauncherController();
       stopSamplePrefetch();
       stopProjectFileSession();
+      stopMobileAudioLifecycle();
       unsubAudioClipEdits();
       if (stop) stop();
       else stopTransportClock();
@@ -103,9 +122,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    setMeterBusActive(mainView === "mixer");
+    const activeView = layoutMode === "compact" ? compactView : mainView;
+    setMeterBusActive(activeView === "mixer");
     return () => setMeterBusActive(false);
-  }, [mainView]);
+  }, [compactView, layoutMode, mainView]);
 
   useEffect(() => {
     return installGlobalShortcuts({
@@ -117,27 +137,95 @@ export function App() {
   const toastClass = toast?.kind === "error" ? s.error : toast?.kind === "success" ? s.success : "";
   const openExport = useCallback(() => setExportOpen(true), []);
   const closeExport = useCallback(() => setExportOpen(false), []);
+  const closeOverlayPanel = useCallback(() => setOverlayPanel(null), [setOverlayPanel]);
+  const bottomHeight = bottomVisible ? bottomPanelHeight : 32;
+  const layoutStyle = {
+    "--left-panel-w": `${leftPanelWidth}px`,
+    "--right-panel-w": `${rightPanelWidth}px`,
+    "--bottom-panel-h": `${bottomHeight}px`,
+  } as CSSProperties;
 
   return (
-    <div className={s.root} style={{ ["--bottom-h" as string]: bottomVisible ? "240px" : "32px" }}>
+    <div className={s.root} style={layoutStyle} data-layout={layoutMode}>
       <div className={s.topbar}>
         <TopBar onExport={openExport} />
       </div>
       <div className={s.left}>
-        <LeftBrowser />
+        {layoutMode === "expanded" ? <LeftBrowser /> : null}
+        {layoutMode === "medium" ? <MediumRail /> : null}
       </div>
       <div className={s.main}>
-        <MainArea />
+        <MainArea layoutMode={layoutMode} />
       </div>
-      <div className={s.right}>
+      <div className={s.right}>{layoutMode === "expanded" ? <RightInspector /> : null}</div>
+      <div className={s.bottom}>{layoutMode !== "compact" ? <BottomPanel /> : null}</div>
+      <div className={s.mobileNav}>{layoutMode === "compact" ? <MobileNavigation /> : null}</div>
+
+      {layoutMode === "expanded" ? (
+        <>
+          <PanelResizeHandle
+            className={s.leftResize}
+            axis="x"
+            direction={1}
+            value={leftPanelWidth}
+            min={PANEL_SIZE_RANGES.left.min}
+            max={PANEL_SIZE_RANGES.left.max}
+            label="브라우저 패널 너비 조절"
+            onChange={(value) => setPanelSize("left", value)}
+            onCommit={persistPanelSizes}
+          />
+          <PanelResizeHandle
+            className={s.rightResize}
+            axis="x"
+            direction={-1}
+            value={rightPanelWidth}
+            min={PANEL_SIZE_RANGES.right.min}
+            max={PANEL_SIZE_RANGES.right.max}
+            label="인스펙터 패널 너비 조절"
+            onChange={(value) => setPanelSize("right", value)}
+            onCommit={persistPanelSizes}
+          />
+        </>
+      ) : null}
+      {layoutMode !== "compact" && bottomVisible ? (
+        <PanelResizeHandle
+          className={s.bottomResize}
+          axis="y"
+          direction={-1}
+          value={bottomPanelHeight}
+          min={PANEL_SIZE_RANGES.bottom.min}
+          max={PANEL_SIZE_RANGES.bottom.max}
+          label="하단 에디터 높이 조절"
+          onChange={(value) => setPanelSize("bottom", value)}
+          onCommit={persistPanelSizes}
+        />
+      ) : null}
+
+      <ResponsivePanelSheet
+        open={layoutMode !== "expanded" && overlayPanel === "browser"}
+        side="left"
+        title="브라우저"
+        onClose={closeOverlayPanel}
+      >
+        <LeftBrowser />
+      </ResponsivePanelSheet>
+      <ResponsivePanelSheet
+        open={layoutMode !== "expanded" && overlayPanel === "inspector"}
+        side="right"
+        title="인스펙터"
+        onClose={closeOverlayPanel}
+      >
         <RightInspector />
-      </div>
-      <div className={s.bottom}>
-        <BottomPanel />
-      </div>
-      {toast && <div className={`${s.toast} ${toastClass}`}>{toast.message}</div>}
+      </ResponsivePanelSheet>
+
+      {toast ? (
+        <div className={`${s.toast} ${toastClass}`} role="status" aria-live="polite">
+          {toast.message}
+        </div>
+      ) : null}
       <RecoveryNotices />
       <ProjectFileOverlay />
+      <AudioStartOverlay />
       <ExportDialog open={exportOpen} onClose={closeExport} />
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
       <Onboarding />

@@ -43,9 +43,73 @@ describe("pointer controls", () => {
     const slider = container.querySelector<HTMLElement>('[role="slider"]');
     expect(slider?.getAttribute("aria-valuenow")).toBe("0.5");
 
-    act(() => slider?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+    act(() =>
+      slider?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+    );
     expect(onChange).toHaveBeenLastCalledWith(0.51);
-    act(() => slider?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    act(() =>
+      slider?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+    expect(onChange).toHaveBeenLastCalledWith(0.25);
+  });
+
+  it("resets a knob with a nearby touch double-tap", () => {
+    const onChange = vi.fn();
+    const param: Param = {
+      id: "mix",
+      label: "Mix",
+      min: 0,
+      max: 1,
+      default: 0.25,
+      scale: "linear",
+    };
+    act(() => root.render(<Knob param={param} value={0.7} onChange={onChange} />));
+    const slider = container.querySelector<HTMLElement>('[role="slider"]');
+    if (!slider) throw new Error("Knob slider was not rendered");
+
+    act(() => {
+      slider.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 1,
+          pointerType: "touch",
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+      slider.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          pointerId: 1,
+          pointerType: "touch",
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+      slider.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 2,
+          pointerType: "touch",
+          clientX: 21,
+          clientY: 20,
+        }),
+      );
+      slider.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          pointerId: 2,
+          pointerType: "touch",
+          clientX: 21,
+          clientY: 20,
+        }),
+      );
+    });
+
     expect(onChange).toHaveBeenLastCalledWith(0.25);
   });
 
@@ -61,9 +125,10 @@ describe("pointer controls", () => {
     expect(clip?.type === "pattern" ? clip.steps[0]?.[0]?.on : false).toBe(true);
 
     const velocity = container.querySelector<HTMLElement>('[aria-label="1행 1번 스텝 벨로시티"]');
-    act(() => velocity?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+    act(() =>
+      velocity?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+    );
     const updated = useProjectStore.getState().project.clips["track-1-clip-1"];
     expect(updated?.type === "pattern" ? updated.steps[0]?.[0]?.velocity : 0).toBeCloseTo(0.85);
   });
 });
-
