@@ -7,7 +7,14 @@ import {
 } from "./timeline";
 
 export type PositionListener = (beat: number) => void;
-export type PositionDiscontinuity = "play" | "stop" | "seek" | "bpm" | "loop" | "visibility";
+export type PositionDiscontinuity =
+  | "play"
+  | "stop"
+  | "seek"
+  | "bpm"
+  | "loop"
+  | "visibility"
+  | "project-load";
 export interface PositionDiscontinuityEvent {
   readonly reason: PositionDiscontinuity;
   readonly ctxTime: number;
@@ -111,6 +118,7 @@ export function setPositionPlaying(isPlaying: boolean, resetBeat?: number): void
 
 /** @internal Preserve the current beat while changing the tempo anchor. */
 export function setPositionBpm(nextBpm: number): void {
+  if (nextBpm === bpm) return;
   const ctxTime = now();
   const currentBeat = currentBeatAt(ctxTime);
   bpm = nextBpm;
@@ -118,6 +126,16 @@ export function setPositionBpm(nextBpm: number): void {
   reanchor(ctxTime, currentBeat, bpm);
   notify(currentBeat);
   notifyDiscontinuity("bpm", ctxTime, currentBeat);
+}
+
+/** @internal Reset position and tempo after replacing the active project. */
+export function setPositionProjectLoaded(nextBpm: number): void {
+  const ctxTime = now();
+  bpm = nextBpm;
+  frozenBeat = 0;
+  reanchor(ctxTime, frozenBeat, bpm);
+  notify(frozenBeat);
+  notifyDiscontinuity("project-load", ctxTime, frozenBeat);
 }
 
 /** @internal Update loop bounds without moving a paused playhead. */
@@ -141,12 +159,17 @@ export function publishPosition(): void {
   notify(getPositionBeats());
 }
 
-/** @internal Reanchor exactly at now, used when a hidden tab becomes visible. */
+/**
+ * @internal Refresh display subscribers after a hidden tab becomes visible.
+ *
+ * The audio scheduler continues while the display loop is suspended. Keeping
+ * the anchor intact preserves its unfolded loop coordinate and prevents an
+ * already-scheduled lookahead window from becoming a new loop occurrence.
+ */
 export function resyncPosition(): void {
   const ctxTime = now();
   const currentBeat = currentBeatAt(ctxTime);
   frozenBeat = currentBeat;
-  reanchor(ctxTime, currentBeat, bpm);
   notify(currentBeat);
   notifyDiscontinuity("visibility", ctxTime, currentBeat);
 }

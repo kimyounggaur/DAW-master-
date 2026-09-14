@@ -1,61 +1,104 @@
-import { engine } from "./engine";
-import { useTransportStore } from "@/state/transportStore";
 import { useProjectStore } from "@/state/projectStore";
-import { addProducer } from "./scheduler";
+import { useTransportStore } from "@/state/transportStore";
+import { engine } from "./engine";
+import { currentGeneration } from "./playbackSession";
+import { scheduleDedupe } from "./scheduleDedupe";
+import { addProducer, type ScheduleSegmentContext } from "./scheduler";
+import { registerVoice } from "./voiceManager";
 
-function scheduleClick(ctx: AudioContext, dest: AudioNode, when: number, accent: boolean) {
-  const osc = ctx.createOscillator();
+function scheduleClick(
+  ctx: AudioContext,
+  destination: AudioNode,
+  beat: number,
+  when: number,
+  accent: boolean,
+  generation: number,
+  loopCycle: number,
+): void {
+  const beatKey = Math.round(beat * 1e6);
+  const token = scheduleDedupe.reserve(
+    {
+      generation,
+      source: "metronome",
+      owner: "transport",
+      event: `${loopCycle}:${beatKey}`,
+    },
+    when,
+  );
+  if (!token) return;
+
+  const oscillator = ctx.createOscillator();
   const gain = ctx.createGain();
-  osc.type = "sine";
-  osc.frequency.value = accent ? 1000 : 800;
+  oscillator.type = "sine";
+  oscillator.frequency.value = accent ? 1_000 : 800;
   const attack = 0.005;
   const release = accent ? 0.045 : 0.025;
+  const endsAt = when + attack + release + 0.05;
   gain.gain.setValueAtTime(0, when);
   gain.gain.linearRampToValueAtTime(0.5, when + attack);
   gain.gain.exponentialRampToValueAtTime(0.0001, when + attack + release);
-  osc.connect(gain).connect(dest);
-  osc.start(when);
-  osc.stop(when + attack + release + 0.05);
+  oscillator.connect(gain).connect(destination);
+
+  const voice = registerVoice({
+    source: oscillator,
+    gain,
+    owner: { kind: "metronome", id: `${loopCycle}:${beatKey}` },
+    startsAt: when,
+    endsAt,
+  });
+
+  try {
+    oscillator.start(when);
+    oscillator.stop(endsAt);
+  } catch (error) {
+    scheduleDedupe.release(token);
+    voice.stop();
+    throw error;
+  }
 }
 
-let unsubProducer: (() => void) | null = null;
-let scheduledBeats: Set<number> = new Set();
+let installedCleanup: (() => void) | null = null;
 
 export function installMetronome(): () => void {
-  if (unsubProducer) return unsubProducer;
-  unsubProducer = addProducer((fromBeat, toBeat, beatToCtxTime) => {
-    const ctx = engine.ctx;
-    const dest = engine.bus;
-    if (!ctx || !dest) return;
-    const transport = useTransportStore.getState();
-    if (!transport.metronomeOn) return;
-    const timeSig = useProjectStore.getState().project.meta.timeSig;
-    const beatsPerBar = timeSig[0];
-    const firstBeat = Math.ceil(fromBeat * 1e6) / 1e6;
-    let b = Math.ceil(firstBeat);
-    while (b < toBeat) {
-      const key = Math.round(b * 1000);
-      if (!scheduledBeats.has(key)) {
-        const when = beatToCtxTime(b);
-        const accent = b % beatsPerBar === 0;
-        scheduleClick(ctx, dest, when, accent);
-        scheduledBeats.add(key);
+  if (installedCleanup) return installedCleanup;
+
+  const unsubscribeProducer = addProducer(
+    (
+      fromBeat,
+      toBeat,
+      beatToCtxTime,
+      segment?: Readonly<ScheduleSegmentContext>,
+    ) => {
+      const ctx = engine.ctx;
+      const destination = engine.bus;
+      if (!ctx || !destination || !useTransportStore.getState().metronomeOn) return;
+
+      const generation = segment?.generation ?? currentGeneration();
+      const loopCycle = segment?.loopCycle ?? 0;
+      const beatsPerBar = useProjectStore.getState().project.meta.timeSig[0];
+      const firstBeat = Math.ceil(fromBeat * 1e6) / 1e6;
+      for (let beat = Math.ceil(firstBeat); beat < toBeat; beat += 1) {
+        scheduleClick(
+          ctx,
+          destination,
+          beat,
+          beatToCtxTime(beat),
+          beat % beatsPerBar === 0,
+          generation,
+          loopCycle,
+        );
       }
-      b += 1;
-    }
-    // garbage-collect old scheduled beats
-    if (scheduledBeats.size > 1024) {
-      const cutoff = (fromBeat - 4) * 1000;
-      scheduledBeats = new Set(Array.from(scheduledBeats).filter((k) => k > cutoff));
-    }
-  });
-  return () => {
-    unsubProducer?.();
-    unsubProducer = null;
-    scheduledBeats.clear();
+    },
+  );
+
+  installedCleanup = () => {
+    unsubscribeProducer();
+    installedCleanup = null;
   };
+  return installedCleanup;
 }
 
+/** @deprecated Generation-aware shared dedupe no longer has local metronome memory. */
 export function resetMetronomeMemory(): void {
-  scheduledBeats.clear();
+  // Retained until scheduler callers finish migrating to the shared lifecycle.
 }

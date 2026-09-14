@@ -122,6 +122,49 @@ describe("audio clip scheduling", () => {
     expect(source?.startCalls[0]?.duration).toBeCloseTo(1, 8);
   });
 
+  it("reserves before decode and rejects a stale async continuation", async () => {
+    useProjectStore.setState({
+      project: makeProject({
+        bpm: 120,
+        tracks: [
+          {
+            id: "audio-track",
+            type: "audio",
+            clips: [
+              {
+                id: "audio-clip",
+                type: "audio",
+                sampleId: "delayed-sample",
+                lengthBeats: 2,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    let resolveSample: ((buffer: AudioBuffer | null) => void) | undefined;
+    const delayedSample = new Promise<AudioBuffer | null>((resolve) => {
+      resolveSample = resolve;
+    });
+    vi.mocked(getDecodedSample).mockReturnValueOnce(delayedSample);
+    const callsBefore = vi.mocked(getDecodedSample).mock.calls.length;
+
+    await scheduleOnce();
+    expect(getDecodedSample).toHaveBeenCalledTimes(callsBefore + 1);
+
+    // Re-entering the same window must not launch another decode while reserved.
+    resyncSchedule(clock);
+    await flushSampleResolution();
+    expect(getDecodedSample).toHaveBeenCalledTimes(callsBefore + 1);
+
+    clearAudioPlayback();
+    if (!resolveSample) throw new Error("sample resolver was not installed");
+    resolveSample(context.createBuffer(1, context.sampleRate, context.sampleRate));
+    await flushSampleResolution();
+
+    expect(context.bufferSources).toHaveLength(0);
+  });
+
   it.fails("known bug: compensates offset when playback begins inside a clip", async () => {
     useProjectStore.setState({
       project: makeProject({

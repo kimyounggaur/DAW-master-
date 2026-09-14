@@ -1,197 +1,460 @@
-import { engine } from "./engine";
-import { addProducer } from "./scheduler";
-import { useProjectStore } from "@/state/projectStore";
-import { useTransportStore } from "@/state/transportStore";
-import { useLauncherStore } from "@/state/launcherStore";
-import { getOrCreateInstrument } from "./instruments/hosting";
-import { getOrCreateTrackNode } from "./tracks/trackGraph";
+import type { AudioClip, Clip, MidiClip, PatternClip } from "@/model/clip";
 import { beatsToSeconds } from "@/model/time";
+import { useLauncherStore, type ActiveLaunch } from "@/state/launcherStore";
+import { useProjectStore } from "@/state/projectStore";
+import { engine } from "./engine";
+import { getOrCreateInstrument } from "./instruments/hosting";
+import { currentGeneration } from "./playbackSession";
+import {
+  scheduleDedupe,
+  type ScheduleReservationOptions,
+} from "./scheduleDedupe";
+import { addProducer, type ScheduleSegmentContext } from "./scheduler";
+import { getOrCreateTrackNode } from "./tracks/trackGraph";
+import {
+  panic,
+  panicTrack,
+  panicTrackFrom,
+  registerVoice,
+} from "./voiceManager";
 
 type Cleanup = () => void;
+type ClipSource = "timeline" | "launcher";
 
-interface SchedKey {
-  clipId: string;
-  beatKey: number;
-  source: "timeline" | "launcher";
+interface ClipOccurrence {
+  readonly startBeat: number;
+  readonly index: number;
+  readonly owner: string;
 }
 
-const scheduledKeys = new Set<string>();
-const audioSources = new Map<string, AudioBufferSourceNode>();
+interface ScheduleScope {
+  readonly generation: number;
+  readonly loopCycle: number;
+  readonly source: ClipSource;
+}
 
-function k(s: SchedKey): string {
-  return `${s.source}:${s.clipId}:${Math.round(s.beatKey * 1000)}`;
+function eventOccurrence(scope: ScheduleScope, occurrence: ClipOccurrence): string {
+  return `${scope.loopCycle}:${occurrence.index}`;
+}
+
+function reserveClipEvent(
+  trackId: string,
+  clipId: string,
+  scope: ScheduleScope,
+  occurrence: ClipOccurrence,
+  eventId: string,
+  scheduledAt: number,
+  options?: ScheduleReservationOptions,
+) {
+  return scheduleDedupe.reserve(
+    {
+      generation: scope.generation,
+      source: scope.source,
+      owner: `${clipId}:${occurrence.owner}`,
+      event: `${eventOccurrence(scope, occurrence)}:${eventId}`,
+      track: trackId,
+    },
+    scheduledAt,
+    options,
+  );
 }
 
 export function installClipScheduler(): Cleanup {
-  const unsub = addProducer((fromBeat, toBeat, beatToCtxTime) => {
-    const ctx = engine.ctx;
-    if (!ctx) return;
-    const project = useProjectStore.getState().project;
-    const transport = useTransportStore.getState();
-    const loop = transport.loop;
+  return addProducer(
+    (
+      fromBeat,
+      toBeat,
+      beatToCtxTime,
+      segment?: Readonly<ScheduleSegmentContext>,
+    ) => {
+      const ctx = engine.ctx;
+      if (!ctx) return;
 
-    const launcher = useLauncherStore.getState();
-    for (const track of project.tracks) {
-      // timeline clips
-      for (const clipId of track.timelineClips) {
-        const clip = project.clips[clipId];
-        if (!clip) continue;
-        scheduleClipEvents(track.id, clip, fromBeat, toBeat, beatToCtxTime, "timeline", loop);
-      }
-      // launcher: apply pending launch if crossing launchAt
-      const pending = launcher.pending[track.id];
-      if (pending && pending.launchAtBeat >= fromBeat && pending.launchAtBeat < toBeat) {
-        launcher.setActive(track.id, pending.clipId);
-        launcher.setPending(track.id, null);
-      }
-      const activeClipId = launcher.active[track.id];
-      if (activeClipId) {
-        const clip = project.clips[activeClipId];
-        if (clip) {
-          // loop the launcher clip continuously
-          const len = clip.lengthBeats;
-          const wrappedClip = {
-            ...clip,
-            startBeat: Math.floor(fromBeat / len) * len,
-            id: clip.id + ":launcher",
-          };
-          scheduleClipEvents(track.id, wrappedClip as typeof clip, fromBeat, toBeat, beatToCtxTime, "launcher", loop);
+      const generation = segment?.generation ?? currentGeneration();
+      const loopCycle = segment?.loopCycle ?? 0;
+      const rawFromBeat = segment?.rawFromBeat ?? fromBeat;
+      const rawToBeat = segment?.rawToBeat ?? toBeat;
+      const rawBeatOffset = segment?.rawBeatOffset ?? 0;
+      const project = useProjectStore.getState().project;
+      const launcher = useLauncherStore.getState();
+
+      for (const track of project.tracks) {
+        for (const clipId of track.timelineClips) {
+          const clip = project.clips[clipId];
+          if (!clip) continue;
+          scheduleClipOccurrence(
+            track.id,
+            clip,
+            { startBeat: clip.startBeat, index: 0, owner: clip.id },
+            fromBeat,
+            toBeat,
+            beatToCtxTime,
+            { generation, loopCycle, source: "timeline" },
+          );
         }
+
+        scheduleLauncherTrack(
+          track.id,
+          project.clips,
+          launcher,
+          rawFromBeat,
+          rawToBeat,
+          rawBeatOffset,
+          beatToCtxTime,
+          generation,
+          loopCycle,
+        );
       }
-    }
-  });
-  return unsub;
+    },
+  );
 }
 
-function scheduleClipEvents(
+function scheduleLauncherTrack(
   trackId: string,
-  clip: import("@/model/clip").Clip,
+  clips: Readonly<Record<string, Clip>>,
+  launcher: ReturnType<typeof useLauncherStore.getState>,
+  rawFromBeat: number,
+  rawToBeat: number,
+  rawBeatOffset: number,
+  beatToCtxTime: (beat: number) => number,
+  generation: number,
+  loopCycle: number,
+): void {
+  const pending = launcher.pending[trackId];
+  const active = launcher.active[trackId] ?? null;
+
+  if (pending && pending.launchAtBeat <= rawToBeat) {
+    const switchRawBeat = pending.launchAtBeat;
+    const switchBeat = switchRawBeat - rawBeatOffset;
+    if (active && switchRawBeat > rawFromBeat) {
+      scheduleLauncherWindow(
+        trackId,
+        clips,
+        active,
+        rawFromBeat,
+        Math.min(rawToBeat, switchRawBeat),
+        rawBeatOffset,
+        beatToCtxTime,
+        generation,
+        loopCycle,
+      );
+    }
+
+    const planned = pending.clipId === null
+      ? null
+      : {
+          clipId: pending.clipId,
+          launchedAtBeat: switchRawBeat,
+          launchId: pending.launchId,
+        };
+
+    // Scheduling runs ahead of playback. Keep the pending intent visible and
+    // replaceable until its boundary is actually audible.
+    if (beatToCtxTime(switchBeat) <= engine.currentTime + 1e-6) {
+      launcher.setActive(trackId, planned);
+      launcher.setPending(trackId, null);
+    }
+
+    // A switch exactly at this end-exclusive boundary belongs to the next segment.
+    if (!planned || switchRawBeat >= rawToBeat) return;
+    scheduleLauncherWindow(
+      trackId,
+      clips,
+      planned,
+      Math.max(rawFromBeat, switchRawBeat),
+      rawToBeat,
+      rawBeatOffset,
+      beatToCtxTime,
+      generation,
+      loopCycle,
+    );
+    return;
+  }
+
+  if (active) {
+    scheduleLauncherWindow(
+      trackId,
+      clips,
+      active,
+      rawFromBeat,
+      rawToBeat,
+      rawBeatOffset,
+      beatToCtxTime,
+      generation,
+      loopCycle,
+    );
+  }
+}
+
+function scheduleLauncherWindow(
+  trackId: string,
+  clips: Readonly<Record<string, Clip>>,
+  launch: ActiveLaunch,
+  rawFromBeat: number,
+  rawToBeat: number,
+  rawBeatOffset: number,
+  beatToCtxTime: (beat: number) => number,
+  generation: number,
+  loopCycle: number,
+): void {
+  const clip = clips[launch.clipId];
+  if (!clip || !Number.isFinite(clip.lengthBeats) || clip.lengthBeats <= 0) return;
+
+  const windowStartRaw = Math.max(rawFromBeat, launch.launchedAtBeat);
+  if (windowStartRaw >= rawToBeat) return;
+
+  const firstOccurrence = Math.max(
+    0,
+    Math.floor((windowStartRaw - launch.launchedAtBeat) / clip.lengthBeats),
+  );
+  const lastOccurrence = Math.floor(
+    (rawToBeat - launch.launchedAtBeat - Number.EPSILON) / clip.lengthBeats,
+  );
+
+  for (let index = firstOccurrence; index <= lastOccurrence; index += 1) {
+    const occurrenceStartRaw = launch.launchedAtBeat + index * clip.lengthBeats;
+    scheduleClipOccurrence(
+      trackId,
+      clip,
+      {
+        startBeat: occurrenceStartRaw - rawBeatOffset,
+        index,
+        owner: launch.launchId,
+      },
+      windowStartRaw - rawBeatOffset,
+      rawToBeat - rawBeatOffset,
+      beatToCtxTime,
+      { generation, loopCycle, source: "launcher" },
+    );
+  }
+}
+
+function scheduleClipOccurrence(
+  trackId: string,
+  clip: Clip,
+  occurrence: ClipOccurrence,
   fromBeat: number,
   toBeat: number,
-  beatToCtxTime: (b: number) => number,
-  source: "timeline" | "launcher",
-  loop: { enabled: boolean; startBeat: number; endBeat: number },
-) {
-  const clipStart = clip.startBeat;
-  const clipEnd = clip.startBeat + clip.lengthBeats;
-  const overlap = !(clipEnd <= fromBeat || clipStart >= toBeat);
-  if (!overlap) return;
+  beatToCtxTime: (beat: number) => number,
+  scope: ScheduleScope,
+): void {
+  const clipEnd = occurrence.startBeat + clip.lengthBeats;
+  if (clipEnd <= fromBeat || occurrence.startBeat >= toBeat) return;
 
-  const localFrom = Math.max(0, fromBeat - clipStart);
-  const localTo = Math.min(clip.lengthBeats, toBeat - clipStart);
+  const localFrom = Math.max(0, fromBeat - occurrence.startBeat);
+  const localTo = Math.min(clip.lengthBeats, toBeat - occurrence.startBeat);
 
   if (clip.type === "pattern") {
-    scheduleStepEvents(trackId, clip, localFrom, localTo, beatToCtxTime, source, loop);
+    scheduleStepEvents(
+      trackId,
+      clip,
+      occurrence,
+      localFrom,
+      localTo,
+      beatToCtxTime,
+      scope,
+    );
   } else if (clip.type === "midi") {
-    scheduleMidiEvents(trackId, clip, localFrom, localTo, beatToCtxTime, source);
-  } else if (clip.type === "audio") {
-    scheduleAudioEvent(trackId, clip, beatToCtxTime, source);
+    scheduleMidiEvents(
+      trackId,
+      clip,
+      occurrence,
+      localFrom,
+      localTo,
+      beatToCtxTime,
+      scope,
+    );
+  } else {
+    scheduleAudioEvent(trackId, clip, occurrence, beatToCtxTime, scope);
   }
 }
 
 function scheduleStepEvents(
   trackId: string,
-  clip: import("@/model/clip").PatternClip,
+  clip: PatternClip,
+  occurrence: ClipOccurrence,
   localFrom: number,
   localTo: number,
-  beatToCtxTime: (b: number) => number,
-  source: "timeline" | "launcher",
-  _loop: { enabled: boolean; startBeat: number; endBeat: number },
-) {
+  beatToCtxTime: (beat: number) => number,
+  scope: ScheduleScope,
+): void {
   const inst = getOrCreateInstrument(trackId);
   if (!inst || inst.kind !== "drumSampler") return;
-  // 16 steps = 4 beats (one bar in 4/4). step duration = 4 / stepCount beats
-  const stepDur = 4 / clip.stepCount;
-  const startStep = Math.floor(localFrom / stepDur);
-  const endStep = Math.ceil(localTo / stepDur);
-  const swing = clip.swing;
-  for (let step = startStep; step < endStep; step++) {
-    const stepStart = step * stepDur;
+
+  const stepDuration = 4 / clip.stepCount;
+  const startStep = Math.floor(localFrom / stepDuration);
+  const endStep = Math.ceil(localTo / stepDuration);
+  for (let step = startStep; step < endStep; step += 1) {
+    const stepStart = step * stepDuration;
     if (stepStart < localFrom || stepStart >= localTo) continue;
-    const isOffBeat = step % 2 === 1;
-    const swungOffset = isOffBeat ? swing * stepDur : 0;
-    const absBeat = clip.startBeat + stepStart + swungOffset;
-    for (let row = 0; row < clip.steps.length; row++) {
+
+    const swungOffset = step % 2 === 1 ? clip.swing * stepDuration : 0;
+    const absoluteBeat = occurrence.startBeat + stepStart + swungOffset;
+    for (let row = 0; row < clip.steps.length; row += 1) {
       const stepData = clip.steps[row]?.[step];
-      if (!stepData || !stepData.on) continue;
-      const microSec = stepData.micro / 1000;
-      const when = beatToCtxTime(absBeat) + microSec;
-      const key = k({ clipId: clip.id, beatKey: absBeat * 1000 + row, source });
-      if (scheduledKeys.has(key)) continue;
-      scheduledKeys.add(key);
-      inst.impl.trigger(row, stepData.velocity, when);
+      if (!stepData?.on) continue;
+
+      const when = beatToCtxTime(absoluteBeat) + stepData.micro / 1_000;
+      const token = reserveClipEvent(
+        trackId,
+        clip.id,
+        scope,
+        occurrence,
+        `step:${step}:row:${row}`,
+        when,
+      );
+      if (!token) continue;
+
+      try {
+        inst.impl.trigger(row, stepData.velocity, when);
+      } catch (error) {
+        scheduleDedupe.release(token);
+        throw error;
+      }
     }
   }
 }
 
 function scheduleMidiEvents(
   trackId: string,
-  clip: import("@/model/clip").MidiClip,
+  clip: MidiClip,
+  occurrence: ClipOccurrence,
   localFrom: number,
   localTo: number,
-  beatToCtxTime: (b: number) => number,
-  source: "timeline" | "launcher",
-) {
+  beatToCtxTime: (beat: number) => number,
+  scope: ScheduleScope,
+): void {
   const inst = getOrCreateInstrument(trackId);
   if (!inst || inst.kind !== "simpleSynth") return;
-  for (const note of clip.notes) {
-    const noteStart = note.startBeat;
-    if (noteStart < localFrom || noteStart >= localTo) continue;
-    const absStart = clip.startBeat + noteStart;
-    const absEnd = clip.startBeat + noteStart + note.lengthBeats;
-    const onKey = k({ clipId: clip.id, beatKey: absStart * 1000 + note.pitch, source });
-    if (scheduledKeys.has(onKey)) continue;
-    scheduledKeys.add(onKey);
-    const whenOn = beatToCtxTime(absStart);
-    const whenOff = beatToCtxTime(absEnd);
-    inst.impl.noteOn(note.pitch, note.velocity, whenOn);
-    inst.impl.noteOff(note.pitch, whenOff);
+
+  for (let index = 0; index < clip.notes.length; index += 1) {
+    const note = clip.notes[index];
+    if (!note || note.startBeat < localFrom || note.startBeat >= localTo) continue;
+
+    const absoluteStart = occurrence.startBeat + note.startBeat;
+    const absoluteEnd = absoluteStart + note.lengthBeats;
+    const whenOn = beatToCtxTime(absoluteStart);
+    const token = reserveClipEvent(
+      trackId,
+      clip.id,
+      scope,
+      occurrence,
+      `note:${index}`,
+      whenOn,
+    );
+    if (!token) continue;
+
+    try {
+      inst.impl.noteOn(note.pitch, note.velocity, whenOn);
+      inst.impl.noteOff(note.pitch, beatToCtxTime(absoluteEnd));
+    } catch (error) {
+      scheduleDedupe.release(token);
+      throw error;
+    }
   }
 }
 
 function scheduleAudioEvent(
   trackId: string,
-  clip: import("@/model/clip").AudioClip,
-  beatToCtxTime: (b: number) => number,
-  source: "timeline" | "launcher",
-) {
+  clip: AudioClip,
+  occurrence: ClipOccurrence,
+  beatToCtxTime: (beat: number) => number,
+  scope: ScheduleScope,
+): void {
   const ctx = engine.ctx;
-  if (!ctx) return;
+  if (!ctx || !getOrCreateTrackNode(trackId)) return;
+
   const bpm = useProjectStore.getState().project.meta.bpm;
-  const node = getOrCreateTrackNode(trackId);
-  if (!node) return;
-  const key = k({ clipId: clip.id, beatKey: clip.startBeat * 1000, source });
-  const sourceKey = `${clip.id}:${clip.startBeat}`;
-  if (scheduledKeys.has(key)) return;
-  // resolve sample buffer
-  import("@/storage/opfs").then(({ getDecodedSample }) => {
-    void getDecodedSample(clip.sampleId).then((buf) => {
-      if (!buf) return;
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
+  const when = beatToCtxTime(occurrence.startBeat);
+  const duration = beatsToSeconds(clip.lengthBeats, bpm);
+  const token = reserveClipEvent(
+    trackId,
+    clip.id,
+    scope,
+    occurrence,
+    "audio",
+    when,
+    { pending: true },
+  );
+  if (!token) return;
+
+  void (async () => {
+    try {
+      const { getDecodedSample } = await import("@/storage/opfs");
+      if (!scheduleDedupe.isTokenCurrent(token)) return;
+
+      const buffer = await getDecodedSample(clip.sampleId);
+      if (!scheduleDedupe.isTokenCurrent(token)) return;
+      if (!buffer || engine.ctx !== ctx) {
+        scheduleDedupe.release(token);
+        return;
+      }
+
+      const trackNode = getOrCreateTrackNode(trackId);
+      if (!trackNode) {
+        scheduleDedupe.release(token);
+        return;
+      }
+      if (!scheduleDedupe.resolve(token, when + duration)) return;
+
+      const source = ctx.createBufferSource();
       const gain = ctx.createGain();
+      source.buffer = buffer;
       gain.gain.value = Math.pow(10, clip.gainDb / 20);
-      src.connect(gain).connect(node.input);
-      const when = beatToCtxTime(clip.startBeat);
-      src.start(
-        when,
-        beatsToSeconds(clip.offsetBeats, bpm),
-        beatsToSeconds(clip.lengthBeats, bpm),
-      );
-      audioSources.set(sourceKey, src);
-      scheduledKeys.add(key);
-      src.onended = () => {
-        audioSources.delete(sourceKey);
-        scheduledKeys.delete(key);
-      };
-    });
-  });
+      source.connect(gain).connect(trackNode.input);
+
+      const voice = registerVoice({
+        source,
+        gain,
+        owner: {
+          kind: "audio-clip",
+          trackId,
+          id: `${clip.id}:${occurrence.owner}:${occurrence.index}`,
+        },
+        startsAt: when,
+        endsAt: when + duration,
+      });
+
+      try {
+        source.start(
+          when,
+          beatsToSeconds(clip.offsetBeats, bpm),
+          duration,
+        );
+      } catch (error) {
+        scheduleDedupe.release(token);
+        voice.stop();
+        throw error;
+      }
+    } catch (error) {
+      scheduleDedupe.release(token);
+      console.error("Failed to schedule audio clip", error);
+    }
+  })();
 }
 
+/** Compatibility hook used by transport resync while lifecycle ownership migrates. */
 export function clearAudioPlayback(): void {
-  for (const src of audioSources.values()) {
-    try { src.stop(); } catch { /* noop */ }
+  scheduleDedupe.clear();
+  panic();
+}
+
+/** Invalidate lookahead work before an immediate launcher replacement or stop. */
+export function invalidateLauncherPlayback(trackIds: readonly string[]): void {
+  const uniqueTrackIds = new Set(trackIds);
+  if (uniqueTrackIds.size === 0) return;
+
+  for (const trackId of uniqueTrackIds) {
+    scheduleDedupe.clearTrack(trackId);
+    panicTrack(trackId);
   }
-  audioSources.clear();
-  scheduledKeys.clear();
+}
+
+/** Cancel only obsolete lookahead work, preserving voices already sounding. */
+export function invalidateLauncherLookahead(
+  trackId: string,
+  fromCtxTime: number,
+): void {
+  scheduleDedupe.clearTrackFrom(trackId, fromCtxTime);
+  panicTrackFrom(trackId, fromCtxTime);
 }

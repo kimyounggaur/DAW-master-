@@ -1,10 +1,7 @@
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
-import { useTransportStore } from "@/state/transportStore";
 import { useLauncherStore } from "@/state/launcherStore";
 import { newId } from "@/lib/id";
-import { engine } from "@/audio/engine";
-import { getPositionBeats, seek } from "@/audio/positionBus";
 import s from "./ClipLauncher.module.css";
 
 export function ClipLauncher() {
@@ -16,36 +13,18 @@ export function ClipLauncher() {
   const addClip = useProjectStore((st) => st.addClip);
   const active = useLauncherStore((st) => st.active);
   const pending = useLauncherStore((st) => st.pending);
-  const setPending = useLauncherStore((st) => st.setPending);
-  const setActive = useLauncherStore((st) => st.setActive);
-  const isPlaying = useTransportStore((st) => st.isPlaying);
+  const queueLaunch = useLauncherStore((st) => st.queueLaunch);
+  const queueStopAll = useLauncherStore((st) => st.queueStopAll);
+  const beatsPerBar = timeSig[0];
 
-  const launch = async (trackId: string, clipId: string | null, immediate: boolean) => {
-    await engine.init();
-    if (!isPlaying) {
-      // immediate when stopped means: start at 0 with this clip
-      seek(0);
-      setActive(trackId, clipId);
-      useTransportStore.getState().play();
-      return;
-    }
-    if (immediate) {
-      setActive(trackId, clipId);
-      setPending(trackId, null);
-      return;
-    }
-    const positionBeats = getPositionBeats();
-    const beatsPerBar = timeSig[0];
-    const nextBar = Math.ceil(positionBeats / beatsPerBar) * beatsPerBar;
-    const launchAt = nextBar === positionBeats ? nextBar + beatsPerBar : nextBar;
-    setPending(trackId, { trackId, clipId, launchAtBeat: launchAt });
-  };
-
-  const launchScene = async (sceneIndex: number) => {
-    for (const t of tracks) {
-      const clipId = t.launcherSlots[sceneIndex] ?? null;
-      await launch(t.id, clipId, false);
-    }
+  const launchScene = (sceneIndex: number): void => {
+    queueLaunch(
+      tracks.map((track) => ({
+        trackId: track.id,
+        clipId: track.launcherSlots[sceneIndex] ?? null,
+      })),
+      { immediate: false, beatsPerBar },
+    );
   };
 
   const onSlotClick = (trackId: string, sceneIndex: number, ev: React.MouseEvent) => {
@@ -70,7 +49,10 @@ export function ClipLauncher() {
       return;
     }
     useUiStore.getState().selectClip(clipId);
-    void launch(trackId, clipId, ev.ctrlKey || ev.metaKey);
+    queueLaunch(
+      [{ trackId, clipId }],
+      { immediate: ev.ctrlKey || ev.metaKey, beatsPerBar },
+    );
   };
 
   return (
@@ -95,7 +77,7 @@ export function ClipLauncher() {
             {tracks.map((t) => {
               const clipId = t.launcherSlots[sIdx];
               const clip = clipId ? clips[clipId] : null;
-              const isPlaying = active[t.id] === clipId && clipId != null;
+              const isPlaying = active[t.id]?.clipId === clipId && clipId != null;
               const isPending = pending[t.id]?.clipId === clipId && clipId != null;
               return (
                 <div
@@ -112,9 +94,7 @@ export function ClipLauncher() {
               <button
                 className={s.sceneLaunch}
                 style={{ width: "100%", borderRadius: 4 }}
-                onClick={() => {
-                  for (const t of tracks) setActive(t.id, null);
-                }}
+                onClick={() => queueStopAll(tracks.map((track) => track.id))}
               >
                 Stop
               </button>

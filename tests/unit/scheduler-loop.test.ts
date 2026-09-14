@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engine } from "@/audio/engine";
 import { createManualClock, type ManualAudioClock } from "@/audio/clock";
-import { seek } from "@/audio/positionBus";
+import {
+  seek,
+  subscribePositionDiscontinuity,
+} from "@/audio/positionBus";
 import {
   clearProducers,
-  resyncSchedule,
+  resyncScheduleAt,
   startScheduler,
   stopScheduler,
 } from "@/audio/scheduler";
 import { clearAudioPlayback, installClipScheduler } from "@/audio/clipScheduler";
+import { handlePlaybackDiscontinuity } from "@/audio/playbackLifecycle";
+import { startTransportClock, stopTransportClock } from "@/audio/transport";
 import { getOrCreateInstrument } from "@/audio/instruments/hosting";
 import { useLauncherStore } from "@/state/launcherStore";
 import { useProjectStore } from "@/state/projectStore";
@@ -35,14 +40,17 @@ describe("scheduler loop and replay regression", () => {
   let context: FakeAudioContext;
   let clock: ManualAudioClock;
   let removeClipProducer: (() => void) | null;
+  let removeLifecycle: (() => void) | null;
   const trigger = vi.fn<(row: number, velocity: number, when: number) => void>();
 
   beforeEach(() => {
     stopScheduler();
+    stopTransportClock();
     clearProducers();
     clearAudioPlayback();
     trigger.mockReset();
     removeClipProducer = null;
+    removeLifecycle = null;
 
     context = createFakeAudioContext();
     clock = createManualClock();
@@ -83,6 +91,7 @@ describe("scheduler loop and replay regression", () => {
         output: context.createGain(),
         trigger,
         load: async () => undefined,
+        dispose: vi.fn(),
         voices: [],
       },
     });
@@ -91,6 +100,8 @@ describe("scheduler loop and replay regression", () => {
   afterEach(() => {
     removeClipProducer?.();
     stopScheduler();
+    stopTransportClock();
+    removeLifecycle?.();
     clearProducers();
     clearAudioPlayback();
     engine.ctx = null;
@@ -99,10 +110,15 @@ describe("scheduler loop and replay regression", () => {
   });
 
   function start(): void {
+    removeLifecycle = subscribePositionDiscontinuity((event) =>
+      handlePlaybackDiscontinuity(event, (ctxTime) =>
+        resyncScheduleAt(ctxTime, clock),
+      ),
+    );
+    startTransportClock(clock);
     removeClipProducer = installClipScheduler();
     startScheduler(clock);
     useTransportStore.getState().play();
-    resyncSchedule(clock);
   }
 
   function runFor(seconds: number): void {
@@ -120,24 +136,21 @@ describe("scheduler loop and replay regression", () => {
     expect(trigger).toHaveBeenCalledTimes(1);
 
     useTransportStore.getState().stop();
-    resyncSchedule(clock);
     seek(0);
-    resyncSchedule(clock);
     useTransportStore.getState().play();
-    resyncSchedule(clock);
     runFor(0.025);
 
     expect(trigger).toHaveBeenCalledTimes(2);
   });
 
-  it.fails("known bug: re-triggers the pattern once per natural loop wrap", () => {
+  it("re-triggers the pattern on every natural loop wrap", () => {
     useTransportStore.setState({
       loop: { enabled: true, startBeat: 0, endBeat: 1 },
     });
     start();
 
-    runFor(1.1);
+    runFor(3.55);
 
-    expect(trigger).toHaveBeenCalledTimes(3);
+    expect(trigger).toHaveBeenCalledTimes(8);
   });
 });

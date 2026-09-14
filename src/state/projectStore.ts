@@ -76,6 +76,12 @@ function emptyProject(): Project {
 
 export interface ProjectState {
   project: Project;
+  /**
+   * Changes only when the complete project object is replaced. Audio services
+   * use this boundary to invalidate scheduled work even when the loaded
+   * project keeps the same persisted id (for example undo/redo).
+   */
+  projectLoadRevision: number;
   createEmptyProject: () => void;
   loadProject: (p: Project) => void;
   addTrack: (type: TrackType, name?: string) => string;
@@ -112,10 +118,19 @@ export interface ProjectState {
 
 export const useProjectStore = create<ProjectState>()((set) => ({
   project: emptyProject(),
+  projectLoadRevision: 0,
 
-  createEmptyProject: () => set({ project: emptyProject() }),
+  createEmptyProject: () =>
+    set((state) => ({
+      project: emptyProject(),
+      projectLoadRevision: state.projectLoadRevision + 1,
+    })),
 
-  loadProject: (p) => set({ project: p }),
+  loadProject: (p) =>
+    set((state) => ({
+      project: p,
+      projectLoadRevision: state.projectLoadRevision + 1,
+    })),
 
   addTrack: (type, name) => {
     const id = newId();

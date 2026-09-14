@@ -1,11 +1,20 @@
 import { engine } from "../engine";
+import { registerVoice, type VoiceHandle } from "../voiceManager";
 
 export interface DrumVoice {
   name: string;
   buffer?: AudioBuffer;
 }
 
-const DEFAULT_DRUMS: { name: string; type: OscillatorType | "noise"; freq: number; dur: number; pitchEnv?: number }[] = [
+const MIN_ENVELOPE_SECONDS = 0.005;
+
+const DEFAULT_DRUMS: {
+  name: string;
+  type: OscillatorType | "noise";
+  freq: number;
+  dur: number;
+  pitchEnv?: number;
+}[] = [
   { name: "Kick", type: "sine", freq: 60, dur: 0.5, pitchEnv: 80 },
   { name: "Snare", type: "noise", freq: 200, dur: 0.18 },
   { name: "HH-C", type: "noise", freq: 8000, dur: 0.04 },
@@ -17,6 +26,14 @@ const DEFAULT_DRUMS: { name: string; type: OscillatorType | "noise"; freq: numbe
 ];
 
 type DrumSampleBuffer = AudioBuffer | null;
+
+interface ScheduledDrumVoice {
+  readonly source: AudioScheduledSourceNode;
+  readonly gain: GainNode;
+  readonly startsAt: number;
+  readonly endsAt: number;
+  readonly cleanupNode: AudioNode | null;
+}
 
 let drumSampleBuffersPromise: Promise<DrumSampleBuffer[]> | null = null;
 
@@ -46,6 +63,7 @@ export interface DrumSampler {
   output: GainNode;
   trigger: (row: number, velocity: number, when: number) => void;
   load: () => Promise<void>;
+  dispose: () => void;
   voices: DrumVoice[];
 }
 
@@ -55,74 +73,140 @@ function makeSynthDrum(
   spec: (typeof DEFAULT_DRUMS)[number],
   velocity: number,
   when: number,
-) {
+): ScheduledDrumVoice {
   const gain = ctx.createGain();
+  const peak = Math.max(0.0001, Math.min(1, velocity));
   gain.gain.setValueAtTime(0, when);
-  gain.gain.linearRampToValueAtTime(velocity, when + 0.003);
+  gain.gain.linearRampToValueAtTime(peak, when + MIN_ENVELOPE_SECONDS);
   gain.gain.exponentialRampToValueAtTime(0.0001, when + spec.dur);
   gain.connect(dest);
 
   if (spec.type === "noise") {
-    const sr = ctx.sampleRate;
-    const len = Math.max(1, Math.floor(spec.dur * sr));
-    const buf = ctx.createBuffer(1, len, sr);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filt = ctx.createBiquadFilter();
-    filt.type = spec.name === "HH-C" || spec.name === "HH-O" ? "highpass" : "lowpass";
-    filt.frequency.value = spec.freq;
-    src.connect(filt).connect(gain);
-    src.start(when);
-    src.stop(when + spec.dur + 0.01);
-  } else {
-    const osc = ctx.createOscillator();
-    osc.type = spec.type;
-    osc.frequency.setValueAtTime(spec.freq + (spec.pitchEnv ?? 0), when);
-    osc.frequency.exponentialRampToValueAtTime(spec.freq, when + 0.06);
-    osc.connect(gain);
-    osc.start(when);
-    osc.stop(when + spec.dur + 0.02);
+    const sampleRate = ctx.sampleRate;
+    const length = Math.max(1, Math.floor(spec.dur * sampleRate));
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let index = 0; index < length; index += 1) {
+      data[index] = (Math.random() * 2 - 1) * (1 - index / length);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = spec.name === "HH-C" || spec.name === "HH-O" ? "highpass" : "lowpass";
+    filter.frequency.value = spec.freq;
+    source.connect(filter).connect(gain);
+    return {
+      source,
+      gain,
+      startsAt: when,
+      endsAt: when + spec.dur + 0.01,
+      cleanupNode: filter,
+    };
   }
+
+  const source = ctx.createOscillator();
+  source.type = spec.type;
+  source.frequency.setValueAtTime(spec.freq + (spec.pitchEnv ?? 0), when);
+  source.frequency.exponentialRampToValueAtTime(spec.freq, when + 0.06);
+  source.connect(gain);
+  return {
+    source,
+    gain,
+    startsAt: when,
+    endsAt: when + spec.dur + 0.02,
+    cleanupNode: null,
+  };
 }
 
-export function createDrumSampler(): DrumSampler {
+export function createDrumSampler(trackId: string): DrumSampler {
   const ctx = engine.ctx;
   if (!ctx) throw new Error("engine not ready");
   const output = ctx.createGain();
   output.gain.value = 1;
-  const voices: DrumVoice[] = DEFAULT_DRUMS.map((d) => ({ name: d.name }));
+  const voices: DrumVoice[] = DEFAULT_DRUMS.map((drum) => ({ name: drum.name }));
+  const managedHandles = new Set<VoiceHandle>();
+  let disposed = false;
+  let outputDisconnected = false;
 
-  const trigger = (row: number, velocity: number, when: number) => {
-    const ctx2 = engine.ctx;
-    if (!ctx2) return;
+  const disconnectOutputIfFinished = (): void => {
+    if (!disposed || managedHandles.size > 0 || outputDisconnected) return;
+    outputDisconnected = true;
+    output.disconnect();
+  };
+
+  const startVoice = (scheduled: ScheduledDrumVoice): VoiceHandle => {
+    let handle: VoiceHandle | null = null;
+    handle = registerVoice({
+      source: scheduled.source,
+      gain: scheduled.gain,
+      owner: { kind: "track", trackId, id: "drum-sampler" },
+      startsAt: scheduled.startsAt,
+      endsAt: scheduled.endsAt,
+      cleanup: () => {
+        scheduled.cleanupNode?.disconnect();
+        if (handle) managedHandles.delete(handle);
+        disconnectOutputIfFinished();
+      },
+    });
+    managedHandles.add(handle);
+    try {
+      scheduled.source.start(scheduled.startsAt);
+    } catch (error) {
+      handle.abort();
+      throw error;
+    }
+    return handle;
+  };
+
+  const trigger = (row: number, velocity: number, when: number): void => {
+    if (disposed) return;
     const spec = DEFAULT_DRUMS[row];
     if (!spec) return;
     const voice = voices[row];
     if (voice?.buffer) {
-      const src = ctx2.createBufferSource();
-      src.buffer = voice.buffer;
-      const g = ctx2.createGain();
-      g.gain.value = velocity;
-      src.connect(g).connect(output);
-      src.start(when);
+      const source = ctx.createBufferSource();
+      source.buffer = voice.buffer;
+      const gain = ctx.createGain();
+      const peak = Math.max(0, Math.min(1, velocity));
+      gain.gain.setValueAtTime(0, when);
+      gain.gain.linearRampToValueAtTime(peak, when + MIN_ENVELOPE_SECONDS);
+      source.connect(gain).connect(output);
+      startVoice({
+        source,
+        gain,
+        startsAt: when,
+        endsAt: when + voice.buffer.duration,
+        cleanupNode: null,
+      });
       return;
     }
-    makeSynthDrum(ctx2, output, spec, velocity, when);
+
+    const scheduled = makeSynthDrum(ctx, output, spec, velocity, when);
+    const handle = startVoice(scheduled);
+    try {
+      scheduled.source.stop(scheduled.endsAt);
+    } catch (error) {
+      handle.abort();
+      throw error;
+    }
   };
 
-  const load = async () => {
-    const ctx2 = engine.ctx;
-    if (!ctx2) return;
-
-    const buffers = await loadDrumSampleBuffers(ctx2);
-    for (let i = 0; i < buffers.length; i++) {
-      const buffer = buffers[i];
-      const voice = voices[i];
+  const load = async (): Promise<void> => {
+    const buffers = await loadDrumSampleBuffers(ctx);
+    if (disposed) return;
+    for (let index = 0; index < buffers.length; index += 1) {
+      const buffer = buffers[index];
+      const voice = voices[index];
       if (buffer && voice) voice.buffer = buffer;
     }
   };
 
-  return { output, trigger, load, voices };
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    for (const handle of [...managedHandles]) handle.stop();
+    disconnectOutputIfFinished();
+  };
+
+  return { output, trigger, load, dispose, voices };
 }

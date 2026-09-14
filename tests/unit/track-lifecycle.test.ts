@@ -5,6 +5,7 @@ import {
   getOrCreateTrackNode,
   getTrackNode,
 } from "@/audio/tracks/trackGraph";
+import { subscribeTrackLifecycle } from "@/audio/tracks/lifecycle";
 import { useProjectStore } from "@/state/projectStore";
 import { createFakeAudioContext, type FakeAudioContext } from "../helpers/fakeAudioContext";
 import { makeProject } from "../helpers/makeProject";
@@ -12,6 +13,7 @@ import { makeProject } from "../helpers/makeProject";
 describe("track audio-node lifecycle", () => {
   const trackId = "audio-track";
   let context: FakeAudioContext;
+  let stopLifecycle: () => void;
 
   beforeEach(() => {
     context = createFakeAudioContext();
@@ -22,10 +24,13 @@ describe("track audio-node lifecycle", () => {
       project: makeProject({
         tracks: [{ id: trackId, type: "audio", clips: [{ type: "audio" }] }],
       }),
+      projectLoadRevision: 0,
     });
+    stopLifecycle = subscribeTrackLifecycle();
   });
 
   afterEach(() => {
+    stopLifecycle();
     destroyTrackNode(trackId);
     engine.ctx = null;
     engine.bus = null;
@@ -42,7 +47,7 @@ describe("track audio-node lifecycle", () => {
     expect(context.disconnectCalls).toHaveLength(5);
   });
 
-  it.fails("known bug: removing a track destroys its audio graph", () => {
+  it("removing a track destroys its audio graph", () => {
     const node = getOrCreateTrackNode(trackId);
     expect(node).not.toBeNull();
 

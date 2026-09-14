@@ -1,4 +1,9 @@
 import { engine } from "../engine";
+import {
+  cancelAndHoldAtTime,
+  registerVoice,
+  type VoiceHandle,
+} from "../voiceManager";
 
 export interface SimpleSynth {
   output: GainNode;
@@ -9,12 +14,15 @@ export interface SimpleSynth {
 }
 
 const MAX_VOICES = 16;
+const MIN_ENVELOPE_SECONDS = 0.005;
+const VOICE_STEAL_FADE_MS = 8;
 
 interface Voice {
   pitch: number;
   osc: OscillatorNode;
   filter: BiquadFilterNode;
   amp: GainNode;
+  handle: VoiceHandle;
   startedAt: number;
   releaseAt: number | null;
 }
@@ -36,73 +44,130 @@ function pitchToFreq(pitch: number, detune: number): number {
   return 440 * Math.pow(2, (pitch + detune / 100 - 69) / 12);
 }
 
-export function createSimpleSynth(): SimpleSynth {
-  const ctx = engine.ctx;
-  if (!ctx) throw new Error("engine not ready");
+function shapeVelocity(velocity: number): number {
+  const normalized = Math.max(0, Math.min(1, velocity));
+  return Math.pow(normalized, 1.5);
+}
+
+export function createSimpleSynth(trackId: string): SimpleSynth {
+  const readyContext = engine.ctx;
+  if (!readyContext) throw new Error("engine not ready");
+  const ctx: AudioContext = readyContext;
   const output = ctx.createGain();
   output.gain.value = 0.3;
 
   const params: Record<string, number> = { ...DEFAULT_PARAMS };
   const voices: Voice[] = [];
+  const managedHandles = new Set<VoiceHandle>();
+  let disposed = false;
+  let outputDisconnected = false;
 
-  function makeVoice(pitch: number, vel: number, when: number): Voice {
-    const ctx2 = engine.ctx!;
-    const osc = ctx2.createOscillator();
-    const filter = ctx2.createBiquadFilter();
-    const amp = ctx2.createGain();
+  const disconnectOutputIfFinished = (): void => {
+    if (!disposed || managedHandles.size > 0 || outputDisconnected) return;
+    outputDisconnected = true;
+    output.disconnect();
+  };
+
+  const removeLocalVoice = (osc: OscillatorNode): void => {
+    const index = voices.findIndex((voice) => voice.osc === osc);
+    if (index >= 0) voices.splice(index, 1);
+  };
+
+  function makeVoice(pitch: number, velocity: number, when: number): Voice {
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const amp = ctx.createGain();
     const wfIdx = Math.max(0, Math.min(3, Math.floor(params.waveform ?? 0)));
+    const attack = Math.max(MIN_ENVELOPE_SECONDS, params.attack ?? 0.01);
+    const decay = Math.max(MIN_ENVELOPE_SECONDS, params.decay ?? 0.2);
+    const sustain = Math.max(0, Math.min(1, params.sustain ?? 0.6));
+    const shapedVelocity = shapeVelocity(velocity);
+
     osc.type = WAVEFORMS[wfIdx] ?? "sawtooth";
     osc.frequency.value = pitchToFreq(pitch, params.detune ?? 0);
     filter.type = "lowpass";
     filter.frequency.value = params.cutoff ?? 4000;
     filter.Q.value = params.resonance ?? 0.5;
     amp.gain.setValueAtTime(0, when);
-    amp.gain.linearRampToValueAtTime(vel, when + (params.attack ?? 0.01));
-    amp.gain.linearRampToValueAtTime(vel * (params.sustain ?? 0.6), when + (params.attack ?? 0.01) + (params.decay ?? 0.2));
+    amp.gain.linearRampToValueAtTime(shapedVelocity, when + attack);
+    amp.gain.linearRampToValueAtTime(
+      shapedVelocity * sustain,
+      when + attack + decay,
+    );
     osc.connect(filter).connect(amp).connect(output);
-    osc.start(when);
-    return { pitch, osc, filter, amp, startedAt: when, releaseAt: null };
+
+    let handle: VoiceHandle | null = null;
+    handle = registerVoice({
+      source: osc,
+      gain: amp,
+      owner: { kind: "track", trackId, id: "simple-synth" },
+      startsAt: when,
+      endsAt: Number.POSITIVE_INFINITY,
+      cleanup: () => {
+        removeLocalVoice(osc);
+        filter.disconnect();
+        if (handle) managedHandles.delete(handle);
+        disconnectOutputIfFinished();
+      },
+    });
+    managedHandles.add(handle);
+    try {
+      osc.start(when);
+    } catch (error) {
+      handle.abort();
+      throw error;
+    }
+    return {
+      pitch,
+      osc,
+      filter,
+      amp,
+      handle,
+      startedAt: when,
+      releaseAt: null,
+    };
   }
 
-  function killOldest() {
-    if (voices.length === 0) return;
-    voices.sort((a, b) => a.startedAt - b.startedAt);
-    const v = voices.shift();
-    if (v) {
-      try { v.osc.stop(); } catch { /* noop */ }
-      v.osc.disconnect();
-      v.filter.disconnect();
-      v.amp.disconnect();
+  function stealOldest(): void {
+    if (voices.length < MAX_VOICES) return;
+    let oldestIndex = 0;
+    for (let index = 1; index < voices.length; index += 1) {
+      const candidate = voices[index];
+      const oldest = voices[oldestIndex];
+      if (candidate && oldest && candidate.startedAt < oldest.startedAt) {
+        oldestIndex = index;
+      }
     }
+    const [oldest] = voices.splice(oldestIndex, 1);
+    oldest?.handle.stop(VOICE_STEAL_FADE_MS);
   }
 
   const noteOn: SimpleSynth["noteOn"] = (pitch, velocity, when) => {
-    if (voices.length >= MAX_VOICES) killOldest();
-    const v = makeVoice(pitch, Math.max(0.05, velocity), when);
-    voices.push(v);
+    if (disposed) return;
+    stealOldest();
+    voices.push(makeVoice(pitch, velocity, when));
   };
 
   const noteOff: SimpleSynth["noteOff"] = (pitch, when) => {
-    const ctx2 = engine.ctx!;
-    for (const v of voices) {
-      if (v.pitch === pitch && v.releaseAt === null) {
-        v.releaseAt = when;
-        const rel = params.release ?? 0.3;
-        v.amp.gain.cancelScheduledValues(when);
-        const currentGain = v.amp.gain.value;
-        v.amp.gain.setValueAtTime(currentGain, when);
-        v.amp.gain.linearRampToValueAtTime(0, when + rel);
-        try { v.osc.stop(when + rel + 0.02); } catch { /* noop */ }
-        const total = when + rel + 0.05;
-        const delay = Math.max(0, (total - ctx2.currentTime) * 1000);
-        setTimeout(() => {
-          const idx = voices.indexOf(v);
-          if (idx >= 0) voices.splice(idx, 1);
-          v.osc.disconnect();
-          v.filter.disconnect();
-          v.amp.disconnect();
-        }, delay);
-      }
+    if (disposed) return;
+    let voice: Voice | null = null;
+    for (const candidate of voices) {
+      if (candidate.pitch !== pitch || candidate.releaseAt !== null) continue;
+      if (!voice || candidate.startedAt < voice.startedAt) voice = candidate;
+    }
+    if (!voice) return;
+
+    const releaseStart = Math.max(ctx.currentTime, when);
+    const release = Math.max(MIN_ENVELOPE_SECONDS, params.release ?? 0.3);
+    const releaseEnd = releaseStart + release;
+    voice.releaseAt = releaseStart;
+    cancelAndHoldAtTime(voice.amp.gain, releaseStart);
+    voice.amp.gain.linearRampToValueAtTime(0, releaseEnd);
+    voice.handle.updateEndsAt(releaseEnd);
+    try {
+      voice.osc.stop(releaseEnd);
+    } catch {
+      voice.handle.stop();
     }
   };
 
@@ -110,15 +175,12 @@ export function createSimpleSynth(): SimpleSynth {
     params[name] = val;
   };
 
-  const dispose = () => {
-    for (const v of voices) {
-      try { v.osc.stop(); } catch { /* noop */ }
-      v.osc.disconnect();
-      v.filter.disconnect();
-      v.amp.disconnect();
-    }
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
     voices.length = 0;
-    output.disconnect();
+    for (const handle of [...managedHandles]) handle.stop();
+    disconnectOutputIfFinished();
   };
 
   return { output, noteOn, noteOff, setParam, dispose };

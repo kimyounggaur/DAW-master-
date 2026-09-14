@@ -21,6 +21,12 @@ import { loadSampleMetadata } from "@/storage/opfs";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectStore } from "@/state/projectStore";
 import { subscribePositionDiscontinuity } from "@/audio/positionBus";
+import {
+  cleanupPlayback,
+  handlePlaybackDiscontinuity,
+} from "@/audio/playbackLifecycle";
+import { subscribeTrackLifecycle } from "@/audio/tracks/lifecycle";
+import { installLauncherController } from "@/audio/launcherController";
 import s from "./App.module.css";
 
 export function App() {
@@ -37,6 +43,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const unsubTransport = subscribePositionDiscontinuity((event) =>
+      handlePlaybackDiscontinuity(event, resyncScheduleAt),
+    );
+    const unsubTrackLifecycle = subscribeTrackLifecycle();
+    const stopLauncherController = installLauncherController();
     void loadSampleMetadata();
     void loadLatestProject();
     const stopAutosave = startAutosave();
@@ -52,16 +63,16 @@ export function App() {
       ensureAllInstruments();
       startScheduler();
     });
-    const unsubTransport = subscribePositionDiscontinuity((event) =>
-      resyncScheduleAt(event.ctxTime),
-    );
     return () => {
       unsub();
       unsubTransport();
+      unsubTrackLifecycle();
+      stopLauncherController();
       if (stop) stop();
       else stopTransportClock();
       stopMetronome?.();
       stopScheduler();
+      cleanupPlayback();
       stopMixer();
       stopDevices();
       stopClipScheduler?.();
