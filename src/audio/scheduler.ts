@@ -1,9 +1,9 @@
-import { engine } from "./engine";
 import { useTransportStore } from "@/state/transportStore";
 import { useProjectStore } from "@/state/projectStore";
 import { secondsToBeats, beatsToSeconds } from "@/model/time";
 import { clearAudioPlayback } from "./clipScheduler";
 import { resetMetronomeMemory } from "./metronome";
+import { createEngineClock, type AudioClock } from "./clock";
 
 export interface ScheduleEvent {
   /** ctx time when event should fire */
@@ -24,32 +24,33 @@ export type EventProducer = (
 const LOOKAHEAD_INTERVAL_MS = 25;
 const SCHEDULE_AHEAD_S = 0.1;
 
-let timerId: ReturnType<typeof setInterval> | null = null;
+const engineClock = createEngineClock();
+let activeClock: AudioClock = engineClock;
+let cancelTimer: (() => void) | null = null;
 let nextScheduleBeat = 0;
 let lastCtxTime = 0;
 let producers: Set<EventProducer> = new Set();
 let prevPlaying = false;
 
-function scheduleStep() {
-  const ctx = engine.ctx;
-  if (!ctx) return;
+function scheduleStep(clock: AudioClock): void {
+  const now = clock.now();
   const t = useTransportStore.getState();
   const bpm = useProjectStore.getState().project.meta.bpm;
 
   if (!t.isPlaying) {
     nextScheduleBeat = t.positionBeats;
-    lastCtxTime = ctx.currentTime;
+    lastCtxTime = now;
     prevPlaying = false;
     return;
   }
 
   if (!prevPlaying) {
     nextScheduleBeat = t.positionBeats;
-    lastCtxTime = ctx.currentTime;
+    lastCtxTime = now;
     prevPlaying = true;
   }
 
-  const horizonCtx = ctx.currentTime + SCHEDULE_AHEAD_S;
+  const horizonCtx = now + SCHEDULE_AHEAD_S;
   // horizon in beats relative to scheduling cursor
   const ctxToBeat = (ctxTime: number) =>
     nextScheduleBeat + secondsToBeats(ctxTime - lastCtxTime, bpm);
@@ -77,14 +78,19 @@ function scheduleStep() {
   nextScheduleBeat = horizonBeat;
 }
 
-export function startScheduler(): void {
-  if (timerId !== null) return;
-  timerId = setInterval(scheduleStep, LOOKAHEAD_INTERVAL_MS);
+export function runSchedulerTick(clock: AudioClock = activeClock): void {
+  scheduleStep(clock);
+}
+
+export function startScheduler(clock: AudioClock = engineClock): void {
+  if (cancelTimer !== null) return;
+  activeClock = clock;
+  cancelTimer = clock.schedule(() => scheduleStep(clock), LOOKAHEAD_INTERVAL_MS);
 }
 
 export function stopScheduler(): void {
-  if (timerId !== null) clearInterval(timerId);
-  timerId = null;
+  cancelTimer?.();
+  cancelTimer = null;
 }
 
 export function addProducer(p: EventProducer): () => void {
@@ -97,12 +103,10 @@ export function clearProducers(): void {
 }
 
 /** Reset schedule cursor when user seeks. */
-export function resyncSchedule(): void {
+export function resyncSchedule(clock: AudioClock = activeClock): void {
   clearAudioPlayback();
   resetMetronomeMemory();
-  const ctx = engine.ctx;
-  if (!ctx) return;
   nextScheduleBeat = useTransportStore.getState().positionBeats;
-  lastCtxTime = ctx.currentTime;
+  lastCtxTime = clock.now();
   prevPlaying = false;
 }

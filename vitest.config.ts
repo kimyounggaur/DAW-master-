@@ -6,7 +6,6 @@ export default defineConfig({
     alias: { "@": path.resolve(__dirname, "src") },
   },
   test: {
-    environment: "node",
-    include: ["tests/unit/**/*.test.ts"],
+    workspace: "./vitest.workspace.ts",
   },
 });

@@ -2,23 +2,22 @@ import { engine } from "./engine";
 import { useTransportStore } from "@/state/transportStore";
 import { useProjectStore } from "@/state/projectStore";
 import { secondsToBeats } from "@/model/time";
+import { createEngineClock, type AudioClock } from "./clock";
 
 type Cleanup = () => void;
 
-let rafId: number | null = null;
+const TRANSPORT_INTERVAL_MS = 1_000 / 60;
+const engineClock = createEngineClock();
+
+let cancelTick: Cleanup | null = null;
 let lastCtxTime = 0;
 let lastBpm = 120;
 let unsubStore: Cleanup | null = null;
 let active = false;
 
-function tick() {
+function tick(clock: AudioClock): void {
   if (!active) return;
-  const ctx = engine.ctx;
-  if (!ctx) {
-    rafId = requestAnimationFrame(tick);
-    return;
-  }
-  const now = ctx.currentTime;
+  const now = clock.now();
   const dt = now - lastCtxTime;
   lastCtxTime = now;
 
@@ -31,25 +30,24 @@ function tick() {
     }
     useTransportStore.setState({ positionBeats: next });
   }
-  rafId = requestAnimationFrame(tick);
 }
 
-export function startTransportClock(): Cleanup {
+export function startTransportClock(clock: AudioClock = engineClock): Cleanup {
   if (active) return stopTransportClock;
   active = true;
-  lastCtxTime = engine.ctx?.currentTime ?? 0;
+  lastCtxTime = clock.now();
   lastBpm = useProjectStore.getState().project.meta.bpm;
   unsubStore = useProjectStore.subscribe((s) => {
     lastBpm = s.project.meta.bpm;
   });
-  rafId = requestAnimationFrame(tick);
+  cancelTick = clock.schedule(() => tick(clock), TRANSPORT_INTERVAL_MS);
   return stopTransportClock;
 }
 
 export function stopTransportClock(): void {
   active = false;
-  if (rafId !== null) cancelAnimationFrame(rafId);
-  rafId = null;
+  cancelTick?.();
+  cancelTick = null;
   unsubStore?.();
   unsubStore = null;
 }
