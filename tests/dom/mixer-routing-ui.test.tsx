@@ -31,7 +31,12 @@ describe("mixer routing controls", () => {
       }),
       projectLoadRevision: 0,
     });
-    useUiStore.setState({ selectedTrackId: null, selectedClipId: null, toast: null });
+    useUiStore.setState({
+      selectedTrackId: null,
+      selectedClipIds: new Set(),
+      selectedNoteIds: new Set(),
+      toast: null,
+    });
 
     act(() => root.render(<Mixer />));
   });

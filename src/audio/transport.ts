@@ -73,15 +73,18 @@ export function startTransportClock(clock: AudioClock = engineClock): Cleanup {
     ) {
       setPositionLoop(state.loop);
     }
-    if (state.isPlaying !== previous.isPlaying) {
-      if (state.isPlaying) {
+    if (state.commandRevision !== previous.commandRevision) {
+      if (state.lastCommand === "play") {
         setPositionPlaying(true);
+      } else if (state.lastCommand === "pause") {
+        setPositionPlaying(false, undefined, "pause");
       } else {
-        setPositionPlaying(
-          false,
-          state.loop.enabled ? state.loop.startBeat : 0,
-        );
+        setPositionPlaying(false, 0, "stop");
       }
+    } else if (state.isPlaying !== previous.isPlaying) {
+      // Keep direct setState integrations working while treating an implicit
+      // transition to false as a non-destructive pause.
+      setPositionPlaying(state.isPlaying, undefined, "pause");
     }
   });
   unsubProject = useProjectStore.subscribe((state, previous) => {

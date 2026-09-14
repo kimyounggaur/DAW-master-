@@ -1,4 +1,4 @@
-import { useUiStore, type BottomTab } from "@/state/uiStore";
+import { primarySelectedClipId, useUiStore, type BottomTab } from "@/state/uiStore";
 import { useProjectStore } from "@/state/projectStore";
 import { StepSequencer } from "@/ui/stepSequencer/StepSequencer";
 import { PianoRoll } from "@/ui/pianoRoll/PianoRoll";
@@ -17,7 +17,7 @@ export function BottomPanel() {
   const setTab = useUiStore((st) => st.setBottomTab);
   const visible = useUiStore((st) => st.bottomVisible);
   const setVisible = useUiStore((st) => st.setBottomVisible);
-  const selectedClipId = useUiStore((st) => st.selectedClipId);
+  const selectedClipId = useUiStore(primarySelectedClipId);
   const clip = useProjectStore((st) => (selectedClipId ? st.project.clips[selectedClipId] : null));
 
   if (!visible) {

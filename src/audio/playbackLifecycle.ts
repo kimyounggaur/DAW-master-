@@ -29,6 +29,11 @@ const DISCONTINUITY_POLICIES: Readonly<
     panicVoices: false,
     launcherState: "rebase",
   },
+  pause: {
+    generationReason: "pause",
+    panicVoices: true,
+    launcherState: "rebase",
+  },
   stop: {
     generationReason: "stop",
     panicVoices: true,

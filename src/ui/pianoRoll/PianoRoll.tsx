@@ -1,234 +1,513 @@
 import { useEffect, useRef, useState } from "react";
-import { useProjectStore } from "@/state/projectStore";
+import type { Note } from "@/model/note";
 import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
 import { newId } from "@/lib/id";
-import { snapBeat } from "@/model/time";
-import { PianoRollCanvas, KEY_W } from "./PianoRollCanvas";
+import { useHistoryStore } from "@/state/historyStore";
+import { useProjectStore } from "@/state/projectStore";
+import { useUiStore } from "@/state/uiStore";
+import { PianoRollCanvas, KEY_W, NOTE_H, type CanvasRect } from "./PianoRollCanvas";
+import {
+  isPitchInScale,
+  quantizeGridBeats,
+  quantizeNotes,
+  snapNoteBeat,
+  type QuantizeGrid,
+} from "./noteEditing";
+import { MAX_PREVIEW_MS, startNotePreview, type NotePreviewHandle } from "./notePreview";
 import s from "./PianoRoll.module.css";
-import type { Note } from "@/model/note";
 
-type Tool = "select" | "draw" | "erase" | "slice";
+type Tool = "select" | "draw" | "erase";
 
 interface Props {
   clipId: string;
 }
 
+interface PointerBase {
+  pointerId: number;
+  startX: number;
+  startY: number;
+}
+
+type EditPointer =
+  | (PointerBase & {
+      kind: "move" | "resize-left" | "resize-right" | "velocity";
+      primaryNoteId: string;
+      originals: ReadonlyMap<string, Note>;
+    })
+  | (PointerBase & {
+      kind: "marquee";
+      baseSelection: ReadonlySet<string>;
+    })
+  | (PointerBase & { kind: "preview"; pitch: number });
+
+interface PreviewRequest {
+  token: symbol;
+  pointerId: number;
+  handle: NotePreviewHandle | null;
+  timeout: ReturnType<typeof setTimeout> | null;
+}
+
+const MIN_NOTE_BEATS = 1 / 64;
+
+function canvasPoint(
+  canvas: HTMLCanvasElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number } {
+  const rect = canvas.getBoundingClientRect();
+  return { x: clientX - rect.left, y: clientY - rect.top };
+}
+
+function rectFromPoints(startX: number, startY: number, x: number, y: number): CanvasRect {
+  return {
+    x: Math.min(startX, x),
+    y: Math.min(startY, y),
+    width: Math.abs(x - startX),
+    height: Math.abs(y - startY),
+  };
+}
+
+function noteSnapshots(notes: readonly Note[], ids: ReadonlySet<string>): ReadonlyMap<string, Note> {
+  const result = new Map<string, Note>();
+  for (const note of notes) {
+    if (ids.has(note.id)) result.set(note.id, note);
+  }
+  return result;
+}
+
+function setPointerCaptureSafely(target: HTMLCanvasElement, pointerId: number): void {
+  if (typeof target.setPointerCapture !== "function") return;
+  try {
+    target.setPointerCapture(pointerId);
+  } catch {
+    // A browser can reject capture if the pointer already ended.
+  }
+}
+
+function releasePointerCaptureSafely(target: HTMLCanvasElement, pointerId: number): void {
+  if (typeof target.hasPointerCapture !== "function" || !target.hasPointerCapture(pointerId)) return;
+  target.releasePointerCapture(pointerId);
+}
+
 export function PianoRoll({ clipId }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const prRef = useRef<PianoRollCanvas | null>(null);
+  const pianoRollRef = useRef<PianoRollCanvas | null>(null);
+  const editPointerRef = useRef<EditPointer | null>(null);
+  const previewRef = useRef<PreviewRequest | null>(null);
   const [tool, setTool] = useState<Tool>("draw");
   const [zoomX, setZoomX] = useState(48);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const zoomRef = useRef(zoomX);
+  const [quantizeGrid, setQuantizeGrid] = useState<QuantizeGrid>("1/16");
+  const [quantizeStrength, setQuantizeStrength] = useState(1);
 
-  const clip = useProjectStore((st) => st.project.clips[clipId]);
-  const projectKey = useProjectStore((st) => st.project.meta.key);
-  const timeSig = useProjectStore((st) => st.project.meta.timeSig);
-  const setNotes = useProjectStore((st) => st.setClipNotes);
+  zoomRef.current = zoomX;
+  const clip = useProjectStore((state) => state.project.clips[clipId]);
+  const projectKey = useProjectStore((state) => state.project.meta.key);
+  const setNotes = useProjectStore((state) => state.setClipNotes);
+  const selectedNoteIds = useUiStore((state) => state.selectedNoteIds);
+  const selectNotes = useUiStore((state) => state.selectNotes);
 
   useEffect(() => {
-    if (!canvasRef.current) return;
-    const pr = new PianoRollCanvas(canvasRef.current, {
+    const canvas = canvasRef.current;
+    const overlay = overlayRef.current;
+    if (!canvas || !overlay) return;
+    const pianoRoll = new PianoRollCanvas(canvas, overlay, {
       getClip: () => {
-        const c = useProjectStore.getState().project.clips[clipId];
-        return c && c.type === "midi" ? c : null;
+        const current = useProjectStore.getState().project.clips[clipId];
+        return current?.type === "midi" ? current : null;
       },
       getKey: () => useProjectStore.getState().project.meta.key,
-      getZoomX: () => zoomX,
+      getZoomX: () => zoomRef.current,
       getPositionBeats,
       subscribePosition,
-      getClipStartBeat: () => {
-        const c = useProjectStore.getState().project.clips[clipId];
-        return c?.startBeat ?? 0;
-      },
-      getSelectedNoteIds: () => selected,
+      getClipStartBeat: () => useProjectStore.getState().project.clips[clipId]?.startBeat ?? 0,
+      getSelectedNoteIds: () => useUiStore.getState().selectedNoteIds,
     });
-    prRef.current = pr;
+    pianoRollRef.current = pianoRoll;
 
-    const unsubP = useProjectStore.subscribe(() => pr.invalidate());
-    const ro = new ResizeObserver(() => pr.resize());
-    if (wrapRef.current) ro.observe(wrapRef.current);
-
-    // center C3 initially
-    pr.scrollToPitch(60);
+    const unsubscribeProject = useProjectStore.subscribe(() => pianoRoll.invalidate());
+    const resizeObserver = new ResizeObserver(() => pianoRoll.resize());
+    if (wrapRef.current) resizeObserver.observe(wrapRef.current);
+    pianoRoll.scrollToPitch(60);
 
     return () => {
-      unsubP();
-      ro.disconnect();
-      pr.destroy();
+      unsubscribeProject();
+      resizeObserver.disconnect();
+      pianoRoll.destroy();
+      pianoRollRef.current = null;
     };
-  }, [clipId, zoomX, selected]);
+  }, [clipId]);
 
   useEffect(() => {
-    prRef.current?.invalidate();
-  }, [zoomX, selected, projectKey]);
+    pianoRollRef.current?.invalidate();
+  }, [zoomX, selectedNoteIds, projectKey]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "v" || e.key === "V") setTool("select");
-      if (e.key === "b" || e.key === "B") setTool("draw");
-      if (e.key === "e" || e.key === "E") setTool("erase");
-      if (e.key === "c" || e.key === "C") setTool("slice");
-      if ((e.key === "Delete" || e.key === "Backspace") && selected.size > 0) {
-        e.preventDefault();
-        const c = useProjectStore.getState().project.clips[clipId];
-        if (c && c.type === "midi") {
-          setNotes(clipId, c.notes.filter((n) => !selected.has(n.id)));
-          setSelected(new Set());
-        }
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [clipId, selected, setNotes]);
+  useEffect(() => () => {
+    const preview = previewRef.current;
+    if (preview?.timeout != null) clearTimeout(preview.timeout);
+    preview?.handle?.stop();
+    previewRef.current = null;
+    const interaction = editPointerRef.current;
+    if (
+      interaction?.kind === "move" ||
+      interaction?.kind === "resize-left" ||
+      interaction?.kind === "resize-right" ||
+      interaction?.kind === "velocity"
+    ) {
+      useHistoryStore.getState().endGroup();
+    }
+    editPointerRef.current = null;
+  }, []);
 
   if (!clip || clip.type !== "midi") return null;
 
-  const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const pr = prRef.current;
-    if (!pr) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const hit = pr.hitTest(x, y);
+  const stopPreview = (pointerId?: number): void => {
+    const preview = previewRef.current;
+    if (!preview || (pointerId !== undefined && preview.pointerId !== pointerId)) return;
+    previewRef.current = null;
+    if (preview.timeout !== null) clearTimeout(preview.timeout);
+    preview.handle?.stop();
+    pianoRollRef.current?.setPreviewPitch(null);
+  };
+
+  const beginPreview = (pointerId: number, pitch: number): void => {
+    stopPreview();
+    const token = Symbol("piano-preview");
+    const request: PreviewRequest = {
+      token,
+      pointerId,
+      handle: null,
+      timeout: setTimeout(() => stopPreview(pointerId), MAX_PREVIEW_MS),
+    };
+    previewRef.current = request;
+    pianoRollRef.current?.setPreviewPitch(pitch);
+    void startNotePreview(clip.trackId, pitch).then((handle) => {
+      if (previewRef.current?.token !== token) {
+        handle?.stop();
+        return;
+      }
+      request.handle = handle;
+    }).catch(() => {
+      if (previewRef.current?.token === token) stopPreview(pointerId);
+    });
+  };
+
+  const finishPointer = (target: HTMLCanvasElement, pointerId: number): void => {
+    const interaction = editPointerRef.current;
+    if (!interaction || interaction.pointerId !== pointerId) return;
+    editPointerRef.current = null;
+    if (interaction.kind === "preview") stopPreview(pointerId);
+    if (interaction.kind === "marquee") pianoRollRef.current?.setMarquee(null);
+    if (
+      interaction.kind === "move" ||
+      interaction.kind === "resize-left" ||
+      interaction.kind === "resize-right" ||
+      interaction.kind === "velocity"
+    ) {
+      useHistoryStore.getState().endGroup();
+    }
+    releasePointerCaptureSafely(target, pointerId);
+  };
+
+  const beginNoteEdit = (
+    event: React.PointerEvent<HTMLCanvasElement>,
+    noteId: string,
+    kind: "move" | "resize-left" | "resize-right" | "velocity",
+  ): void => {
+    const current = useProjectStore.getState().project.clips[clipId];
+    if (!current || current.type !== "midi") return;
+    const currentSelection = useUiStore.getState().selectedNoteIds;
+    if (event.ctrlKey || event.metaKey) {
+      selectNotes([noteId], "toggle");
+    } else if (event.shiftKey) {
+      selectNotes([noteId], "add");
+    } else if (!currentSelection.has(noteId)) {
+      selectNotes([noteId], "replace");
+    }
+    const nextSelection = useUiStore.getState().selectedNoteIds;
+    if (!nextSelection.has(noteId)) return;
+    const originals = noteSnapshots(current.notes, nextSelection);
+    if (originals.size === 0) return;
+    const point = canvasPoint(event.currentTarget, event.clientX, event.clientY);
+    useHistoryStore.getState().beginGroup(kind === "velocity" ? "노트 벨로시티" : "노트 편집");
+    editPointerRef.current = {
+      kind,
+      pointerId: event.pointerId,
+      startX: point.x,
+      startY: point.y,
+      primaryNoteId: noteId,
+      originals,
+    };
+  };
+
+  const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.focus();
+    const pianoRoll = pianoRollRef.current;
+    if (!pianoRoll) return;
+    const point = canvasPoint(event.currentTarget, event.clientX, event.clientY);
+    const hit = pianoRoll.hitTest(point.x, point.y);
+    setPointerCaptureSafely(event.currentTarget, event.pointerId);
+
+    if (hit.kind === "key") {
+      beginPreview(event.pointerId, hit.pitch);
+      editPointerRef.current = { kind: "preview", pointerId: event.pointerId, startX: point.x, startY: point.y, pitch: hit.pitch };
+      return;
+    }
 
     if (tool === "erase") {
-      if (hit.kind === "note") {
-        setNotes(
-          clipId,
-          (clip as import("@/model/clip").MidiClip).notes.filter((n) => n.id !== hit.noteId),
-        );
+      if (hit.kind === "note" || hit.kind === "velocity") {
+        useHistoryStore.getState().pushBefore("노트 삭제");
+        const current = useProjectStore.getState().project.clips[clipId];
+        if (current?.type === "midi") {
+          setNotes(clipId, current.notes.filter((note) => note.id !== hit.noteId));
+          selectNotes([hit.noteId], "toggle");
+        }
       }
+      releasePointerCaptureSafely(event.currentTarget, event.pointerId);
+      return;
+    }
+
+    if (hit.kind === "velocity") {
+      beginNoteEdit(event, hit.noteId, "velocity");
+      if (!editPointerRef.current) releasePointerCaptureSafely(event.currentTarget, event.pointerId);
       return;
     }
 
     if (hit.kind === "note") {
-      const isMulti = e.shiftKey;
-      const next = new Set(isMulti ? selected : []);
-      next.add(hit.noteId);
-      setSelected(next);
-      if (hit.handle === "right") {
-        startResize(pr, e, hit.noteId);
-      } else {
-        startMove(pr, e, hit.noteId);
-      }
-    } else if (hit.kind === "empty" && tool === "draw") {
+      const kind = hit.handle === "left" ? "resize-left" : hit.handle === "right" ? "resize-right" : "move";
+      beginNoteEdit(event, hit.noteId, kind);
+      if (!editPointerRef.current) releasePointerCaptureSafely(event.currentTarget, event.pointerId);
+      return;
+    }
+
+    if (hit.kind === "empty" && tool === "draw") {
+      const gridBeats = quantizeGridBeats(quantizeGrid);
       const note: Note = {
         id: newId(),
         pitch: hit.pitch,
-        startBeat: snapBeat(Math.max(0, hit.beat), "1/16", timeSig),
-        lengthBeats: 1,
+        startBeat: snapNoteBeat(Math.max(0, hit.beat), quantizeGrid),
+        lengthBeats: gridBeats,
         velocity: 0.8,
       };
       const current = useProjectStore.getState().project.clips[clipId];
-      if (current && current.type === "midi") {
-        setNotes(clipId, [...current.notes, note]);
-        startResize(pr, e, note.id);
+      if (current?.type !== "midi") return;
+      useHistoryStore.getState().beginGroup("노트 그리기");
+      setNotes(clipId, [...current.notes, note]);
+      selectNotes([note.id], "replace");
+      editPointerRef.current = {
+        kind: "resize-right",
+        pointerId: event.pointerId,
+        startX: point.x,
+        startY: point.y,
+        primaryNoteId: note.id,
+        originals: new Map([[note.id, note]]),
+      };
+      return;
+    }
+
+    if (hit.kind === "empty" && tool === "select") {
+      const baseSelection = event.shiftKey
+        ? new Set(useUiStore.getState().selectedNoteIds)
+        : new Set<string>();
+      if (!event.shiftKey) selectNotes([], "replace");
+      editPointerRef.current = {
+        kind: "marquee",
+        pointerId: event.pointerId,
+        startX: point.x,
+        startY: point.y,
+        baseSelection,
+      };
+      pianoRoll.setMarquee({ x: point.x, y: point.y, width: 0, height: 0 });
+      return;
+    }
+
+    releasePointerCaptureSafely(event.currentTarget, event.pointerId);
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+    const interaction = editPointerRef.current;
+    const pianoRoll = pianoRollRef.current;
+    if (!interaction || interaction.pointerId !== event.pointerId || !pianoRoll) return;
+    const point = canvasPoint(event.currentTarget, event.clientX, event.clientY);
+    if (interaction.kind === "preview") return;
+
+    if (interaction.kind === "marquee") {
+      const rect = rectFromPoints(interaction.startX, interaction.startY, point.x, point.y);
+      pianoRoll.setMarquee(rect);
+      const ids = new Set(interaction.baseSelection);
+      for (const id of pianoRoll.notesInRect(rect)) ids.add(id);
+      selectNotes([...ids], "replace");
+      return;
+    }
+
+    const current = useProjectStore.getState().project.clips[clipId];
+    const primary = interaction.originals.get(interaction.primaryNoteId);
+    if (!current || current.type !== "midi" || !primary) return;
+
+    if (interaction.kind === "move") {
+      const rawBeatDelta = (point.x - interaction.startX) / zoomRef.current;
+      let beatDelta = snapNoteBeat(primary.startBeat + rawBeatDelta, quantizeGrid) - primary.startBeat;
+      let pitchDelta = -Math.round((point.y - interaction.startY) / NOTE_H);
+      for (const note of interaction.originals.values()) {
+        beatDelta = Math.max(beatDelta, -note.startBeat);
+        pitchDelta = Math.max(pitchDelta, -note.pitch);
+        pitchDelta = Math.min(pitchDelta, 95 - note.pitch);
       }
-    } else if (hit.kind === "empty" && tool === "select") {
-      setSelected(new Set());
+      setNotes(clipId, current.notes.map((note) => {
+        const original = interaction.originals.get(note.id);
+        return original
+          ? { ...note, startBeat: original.startBeat + beatDelta, pitch: original.pitch + pitchDelta }
+          : note;
+      }));
+      return;
     }
-  };
 
-  const startMove = (_pr: PianoRollCanvas, downE: React.MouseEvent, noteId: string) => {
-    void _pr;
-    const rect = (downE.currentTarget as HTMLCanvasElement).getBoundingClientRect();
-    const startX = downE.clientX - rect.left;
-    const startY = downE.clientY - rect.top;
-    void startY;
-    const startNote = (clip as import("@/model/clip").MidiClip).notes.find((n) => n.id === noteId);
-    if (!startNote) return;
-    const origBeat = startNote.startBeat;
-    const origPitch = startNote.pitch;
-
-    const move = (ev: MouseEvent) => {
-      const dx = ev.clientX - rect.left - startX;
-      const dy = ev.clientY - rect.top - startY;
-      const deltaBeats = dx / zoomX;
-      const deltaPitches = -Math.round(dy / 12);
-      const c = useProjectStore.getState().project.clips[clipId];
-      if (!c || c.type !== "midi") return;
-      const next = c.notes.map((n) =>
-        n.id === noteId
-          ? {
-              ...n,
-              startBeat: snapBeat(Math.max(0, origBeat + deltaBeats), "1/16", timeSig),
-              pitch: Math.max(0, Math.min(127, origPitch + deltaPitches)),
-            }
-          : n,
-      );
-      setNotes(clipId, next);
-    };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
-
-  const startResize = (_unused: PianoRollCanvas, downE: React.MouseEvent, noteId: string) => {
-    void _unused;
-    const rect = (downE.currentTarget as HTMLCanvasElement).getBoundingClientRect();
-    const startX = downE.clientX - rect.left;
-    const startNote = (clip as import("@/model/clip").MidiClip).notes.find((n) => n.id === noteId);
-    if (!startNote) return;
-    const origLen = startNote.lengthBeats;
-    const move = (ev: MouseEvent) => {
-      const dx = ev.clientX - rect.left - startX;
-      const newLen = Math.max(0.0625, snapBeat(origLen + dx / zoomX, "1/16", timeSig));
-      const c = useProjectStore.getState().project.clips[clipId];
-      if (!c || c.type !== "midi") return;
-      const next = c.notes.map((n) =>
-        n.id === noteId ? { ...n, lengthBeats: newLen } : n,
-      );
-      setNotes(clipId, next);
-    };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
-
-  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    const pr = prRef.current;
-    if (!pr) return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      setZoomX((z) => Math.max(8, Math.min(256, z * (e.deltaY > 0 ? 0.9 : 1.1))));
-    } else {
-      pr.scrollBy(e.deltaY);
+    if (interaction.kind === "velocity") {
+      const velocityDelta = (interaction.startY - point.y) / 100;
+      setNotes(clipId, current.notes.map((note) => {
+        const original = interaction.originals.get(note.id);
+        return original
+          ? { ...note, velocity: Math.max(0.05, Math.min(1, original.velocity + velocityDelta)) }
+          : note;
+      }));
+      return;
     }
-  };
 
-  const onQuantize = () => {
-    const c = useProjectStore.getState().project.clips[clipId];
-    if (!c || c.type !== "midi") return;
-    const notes = c.notes.map((n) => ({
-      ...n,
-      startBeat: snapBeat(n.startBeat, "1/16", timeSig),
+    const rawBeatDelta = (point.x - interaction.startX) / zoomRef.current;
+    if (interaction.kind === "resize-right") {
+      let beatDelta = Math.max(
+        MIN_NOTE_BEATS - primary.lengthBeats,
+        snapNoteBeat(primary.lengthBeats + rawBeatDelta, quantizeGrid) - primary.lengthBeats,
+      );
+      for (const note of interaction.originals.values()) {
+        beatDelta = Math.max(beatDelta, MIN_NOTE_BEATS - note.lengthBeats);
+      }
+      setNotes(clipId, current.notes.map((note) => {
+        const original = interaction.originals.get(note.id);
+        return original ? { ...note, lengthBeats: original.lengthBeats + beatDelta } : note;
+      }));
+      return;
+    }
+
+    let beatDelta = snapNoteBeat(primary.startBeat + rawBeatDelta, quantizeGrid) - primary.startBeat;
+    for (const note of interaction.originals.values()) {
+      beatDelta = Math.max(beatDelta, -note.startBeat);
+      beatDelta = Math.min(beatDelta, note.lengthBeats - MIN_NOTE_BEATS);
+    }
+    setNotes(clipId, current.notes.map((note) => {
+      const original = interaction.originals.get(note.id);
+      return original
+        ? {
+            ...note,
+            startBeat: original.startBeat + beatDelta,
+            lengthBeats: original.lengthBeats - beatDelta,
+          }
+        : note;
     }));
-    setNotes(clipId, notes);
   };
+
+  const onWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
+    const pianoRoll = pianoRollRef.current;
+    if (!pianoRoll) return;
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey) {
+      setZoomX((current) => Math.max(8, Math.min(256, current * (event.deltaY > 0 ? 0.9 : 1.1))));
+      return;
+    }
+    const horizontal = event.shiftKey ? event.deltaY + event.deltaX : event.deltaX;
+    const vertical = event.shiftKey ? 0 : event.deltaY;
+    pianoRoll.scrollBy(horizontal, vertical);
+  };
+
+  const onQuantize = (): void => {
+    const current = useProjectStore.getState().project.clips[clipId];
+    if (!current || current.type !== "midi") return;
+    useHistoryStore.getState().pushBefore("노트 퀀타이즈");
+    setNotes(
+      clipId,
+      quantizeNotes(current.notes, useUiStore.getState().selectedNoteIds, quantizeGrid, quantizeStrength),
+    );
+  };
+
+  const onCanvasKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>): void => {
+    const key = event.key.toLowerCase();
+    if (key === "v" || key === "b" || key === "e") {
+      event.preventDefault();
+      event.stopPropagation();
+      setTool(key === "v" ? "select" : key === "b" ? "draw" : "erase");
+      return;
+    }
+    if (event.key !== "Delete" && event.key !== "Backspace") return;
+    const selected = useUiStore.getState().selectedNoteIds;
+    if (selected.size === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = useProjectStore.getState().project.clips[clipId];
+    if (current?.type !== "midi") return;
+    useHistoryStore.getState().pushBefore("노트 삭제");
+    setNotes(clipId, current.notes.filter((note) => !selected.has(note.id)));
+    selectNotes([], "replace");
+  };
+
+  const outOfScaleCount = clip.notes.reduce(
+    (count, note) => count + (isPitchInScale(note.pitch, projectKey) ? 0 : 1),
+    0,
+  );
 
   return (
     <div className={s.root}>
       <div className={s.toolbar}>
-        <button className={`${s.tool} ${tool === "select" ? s.active : ""}`} onClick={() => setTool("select")}>선택 (V)</button>
-        <button className={`${s.tool} ${tool === "draw" ? s.active : ""}`} onClick={() => setTool("draw")}>그리기 (B)</button>
-        <button className={`${s.tool} ${tool === "erase" ? s.active : ""}`} onClick={() => setTool("erase")}>지우개 (E)</button>
-        <button className={s.tool} onClick={onQuantize}>퀀타이즈 1/16</button>
+        <button type="button" className={`${s.tool} ${tool === "select" ? s.active : ""}`} aria-pressed={tool === "select"} onClick={() => setTool("select")}>선택 (V)</button>
+        <button type="button" className={`${s.tool} ${tool === "draw" ? s.active : ""}`} aria-pressed={tool === "draw"} onClick={() => setTool("draw")}>그리기 (B)</button>
+        <button type="button" className={`${s.tool} ${tool === "erase" ? s.active : ""}`} aria-pressed={tool === "erase"} onClick={() => setTool("erase")}>지우개 (E)</button>
+        <label className={s.field}>
+          <span>격자</span>
+          <select value={quantizeGrid} onChange={(event) => setQuantizeGrid(event.target.value as QuantizeGrid)}>
+            <option value="1/8">1/8</option>
+            <option value="1/16">1/16</option>
+            <option value="1/32">1/32</option>
+            <option value="1/8T">1/8 셋잇단</option>
+            <option value="1/16T">1/16 셋잇단</option>
+          </select>
+        </label>
+        <label className={s.field}>
+          <span>강도 {Math.round(quantizeStrength * 100)}%</span>
+          <input
+            aria-label="퀀타이즈 강도"
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={quantizeStrength}
+            onChange={(event) => setQuantizeStrength(Number(event.target.value))}
+          />
+        </label>
+        <button type="button" className={s.tool} onClick={onQuantize}>퀀타이즈</button>
         <div className={s.spacer} />
-        <span style={{ color: "var(--fg-2)" }}>키: {projectKey.tonic} {projectKey.scale}</span>
-        <span style={{ color: "var(--fg-2)", marginLeft: 8 }}>줌 {Math.round(zoomX)}px/beat</span>
-        <span style={{ marginLeft: 8 }}>키패딩 {KEY_W}px</span>
+        {outOfScaleCount > 0 ? <span className={s.scaleWarning}>스케일 밖 {outOfScaleCount}</span> : null}
+        <span className={s.meta}>키: {projectKey.tonic} {projectKey.scale}</span>
+        <span className={s.meta}>줌 {Math.round(zoomX)}px/beat</span>
+        <span className={s.meta}>키패딩 {KEY_W}px</span>
       </div>
       <div ref={wrapRef} className={s.canvasWrap} onWheel={onWheel}>
-        <canvas ref={canvasRef} className={s.canvas} onMouseDown={onMouseDown} />
-        <span className={s.hint}>Ctrl+휠 줌 · 휠 세로 스크롤 · Del 선택 노트 삭제</span>
+        <canvas
+          ref={canvasRef}
+          className={s.canvas}
+          tabIndex={0}
+          aria-label="피아노 롤 노트 편집기"
+          onKeyDown={onCanvasKeyDown}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={(event) => finishPointer(event.currentTarget, event.pointerId)}
+          onPointerCancel={(event) => finishPointer(event.currentTarget, event.pointerId)}
+          onLostPointerCapture={(event) => finishPointer(event.currentTarget, event.pointerId)}
+        />
+        <canvas ref={overlayRef} className={s.overlayCanvas} aria-hidden="true" />
+        <span className={s.hint}>Ctrl+휠 줌 · Shift+휠 가로 · 드래그 다중 선택 · Del 삭제</span>
       </div>
     </div>
   );

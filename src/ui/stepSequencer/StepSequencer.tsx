@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { useProjectStore } from "@/state/projectStore";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import type { Step } from "@/model/note";
 import { subscribePosition } from "@/audio/positionBus";
+import { useHistoryStore } from "@/state/historyStore";
+import { useProjectStore } from "@/state/projectStore";
 import s from "./StepSequencer.module.css";
 
 interface Props {
@@ -9,31 +11,29 @@ interface Props {
 
 const ROW_NAMES = ["Kick", "Snare", "HH-C", "HH-O", "Clap", "Tom-Lo", "Tom-Hi", "Perc"];
 
+function capturePointer(target: HTMLElement, pointerId: number): void {
+  try {
+    target.setPointerCapture?.(pointerId);
+  } catch {
+    // Capture can fail if the pointer ended between dispatch and this handler.
+  }
+}
+
+function releasePointer(target: HTMLElement, pointerId: number): void {
+  try {
+    if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
+  } catch {
+    // Lost capture is already equivalent to a completed gesture.
+  }
+}
+
 export function StepSequencer({ clipId }: Props) {
-  const clip = useProjectStore((st) => st.project.clips[clipId]);
-  const setSteps = useProjectStore((st) => st.setClipSteps);
-  const setSwing = useProjectStore((st) => st.setClipSwing);
+  const clip = useProjectStore((state) => state.project.clips[clipId]);
+  const setSteps = useProjectStore((state) => state.setClipSteps);
+  const setSwing = useProjectStore((state) => state.setClipSwing);
   const [activeRow, setActiveRow] = useState(0);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const playingStepRef = useRef(-1);
-  const clipStartBeat = clip?.startBeat ?? 0;
-  const clipLengthBeats = clip?.lengthBeats ?? 0;
-  const clipStepCount = clip?.type === "pattern" ? clip.stepCount : 0;
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "Tab") {
-        e.preventDefault();
-        setActiveRow((r) => (r + 1) % ROW_NAMES.length);
-      }
-      if (e.key >= "1" && e.key <= "8") {
-        setActiveRow(Number(e.key) - 1);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   useEffect(() => {
     const togglePlayingData = (step: number, playing: boolean): void => {
@@ -68,50 +68,100 @@ export function StepSequencer({ clipId }: Props) {
       playingStepRef.current = -1;
       unsubscribe();
     };
-  }, [clipId, clipStartBeat, clipLengthBeats, clipStepCount]);
+  }, [clipId]);
 
-  if (!clip || clip.type !== "pattern") return null;
+  useEffect(() => () => {
+    const label = useHistoryStore.getState().groupLabel;
+    if (label.startsWith("스텝") || label === "스윙 조절") {
+      useHistoryStore.getState().endGroup();
+    }
+  }, []);
 
-  const toggleStep = (row: number, step: number) => {
-    const steps = clip.steps.map((r) => r.map((cell) => ({ ...cell })));
+  const toggleStep = useCallback((row: number, step: number): void => {
+    const current = useProjectStore.getState().project.clips[clipId];
+    if (!current || current.type !== "pattern") return;
+    const steps = current.steps.map((cells, rowIndex) =>
+      rowIndex === row ? cells.map((cell) => ({ ...cell })) : cells,
+    );
     const cell = steps[row]?.[step];
     if (!cell) return;
+    useHistoryStore.getState().pushBefore("스텝 토글");
     cell.on = !cell.on;
     if (cell.on && cell.velocity === 0) cell.velocity = 0.8;
     setSteps(clipId, steps);
-  };
+  }, [clipId, setSteps]);
 
-  const setVelocity = (row: number, step: number, v: number) => {
-    const steps = clip.steps.map((r) => r.map((cell) => ({ ...cell })));
+  const setVelocity = useCallback((row: number, step: number, velocity: number): void => {
+    const current = useProjectStore.getState().project.clips[clipId];
+    if (!current || current.type !== "pattern") return;
+    const steps = current.steps.map((cells, rowIndex) =>
+      rowIndex === row ? cells.map((cell) => ({ ...cell })) : cells,
+    );
     const cell = steps[row]?.[step];
     if (!cell) return;
-    cell.velocity = Math.max(0.05, Math.min(1, v));
+    cell.velocity = Math.max(0.05, Math.min(1, velocity));
     setSteps(clipId, steps);
+  }, [clipId, setSteps]);
+
+  const selectRow = useCallback((row: number): void => setActiveRow(row), []);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key >= "1" && event.key <= "8") {
+      event.preventDefault();
+      setActiveRow(Number(event.key) - 1);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      setActiveRow((row) => (row + direction + ROW_NAMES.length) % ROW_NAMES.length);
+    }
   };
 
+  if (!clip || clip.type !== "pattern") return null;
+
   const gridClass = clip.stepCount === 32 ? `${s.grid} ${s.gridWide}` : s.grid;
-  const velClass = clip.stepCount === 32 ? `${s.velocityRow} ${s.velocityRowWide}` : s.velocityRow;
-  const beatsPerStep = clip.stepCount === 16 ? 4 : 8; // 4 steps per beat (1/16), 8 (1/32)
+  const velocityClass = clip.stepCount === 32
+    ? `${s.velocityRow} ${s.velocityRowWide}`
+    : s.velocityRow;
+  const stepsPerBeat = clip.stepCount === 16 ? 4 : 8;
 
   return (
-    <div className={s.root}>
+    <div
+      className={s.root}
+      role="region"
+      aria-label="스텝 시퀀서"
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+    >
       <div className={s.header}>
         <span>패턴 · {clip.stepCount} steps</span>
-        <div className={s.swing}>
+        <label className={s.swing}>
           <span>Swing</span>
           <input
+            aria-label="스윙"
             type="range"
             min={0}
             max={0.5}
             step={0.01}
             value={clip.swing}
-            onChange={(e) => setSwing(clipId, Number(e.target.value))}
+            onPointerDown={() => useHistoryStore.getState().beginGroup("스윙 조절")}
+            onPointerUp={() => useHistoryStore.getState().endGroup()}
+            onPointerCancel={() => useHistoryStore.getState().endGroup()}
+            onBlur={() => useHistoryStore.getState().endGroup()}
+            onChange={(event) => {
+              if (!useHistoryStore.getState().groupActive) {
+                useHistoryStore.getState().pushBefore("스윙 조절");
+              }
+              setSwing(clipId, Number(event.target.value));
+            }}
           />
           <span>{Math.round(clip.swing * 100)}%</span>
-        </div>
-        <span style={{ color: "var(--fg-2)" }}>Tab=다음 행 · 1~8=행 선택</span>
+        </label>
+        <span className={s.hint}>시퀀서 포커스: ↑↓/1~8 행 선택</span>
       </div>
-      <div ref={gridRef} className={gridClass}>
+      <div ref={gridRef} className={gridClass} role="grid" aria-label="패턴 스텝">
         {ROW_NAMES.map((label, row) => (
           <RowRender
             key={row}
@@ -120,26 +170,22 @@ export function StepSequencer({ clipId }: Props) {
             active={row === activeRow}
             steps={clip.steps[row] ?? []}
             stepCount={clip.stepCount}
-            beatsPerStep={beatsPerStep}
-            onToggle={(step) => toggleStep(row, step)}
-            onSelect={() => setActiveRow(row)}
+            stepsPerBeat={stepsPerBeat}
+            onToggle={toggleStep}
+            onSelect={selectRow}
           />
         ))}
       </div>
-      <div className={velClass}>
+      <div className={velocityClass}>
         <div className={s.rowLabel}>Velocity</div>
         {(clip.steps[activeRow] ?? []).map((cell, step) => (
-          <div
+          <VelocityControl
             key={step}
-            className={s.velBar}
-            onMouseDown={(e) => {
-              const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
-              const v = 1 - (e.clientY - rect.top) / rect.height;
-              setVelocity(activeRow, step, v);
-            }}
-          >
-            <div className={s.velFill} style={{ height: `${cell.velocity * 100}%` }} />
-          </div>
+            row={activeRow}
+            step={step}
+            value={cell.velocity}
+            onChange={setVelocity}
+          />
         ))}
       </div>
     </div>
@@ -150,38 +196,113 @@ interface RowRenderProps {
   label: string;
   row: number;
   active: boolean;
-  steps: import("@/model/note").Step[];
+  steps: readonly Step[];
   stepCount: number;
-  beatsPerStep: number;
-  onToggle: (step: number) => void;
-  onSelect: () => void;
+  stepsPerBeat: number;
+  onToggle: (row: number, step: number) => void;
+  onSelect: (row: number) => void;
 }
 
-function RowRender(p: RowRenderProps) {
+const RowRender = memo(function RowRender(props: RowRenderProps) {
   return (
     <>
       <button
-        className={s.rowLabel}
-        style={{
-          background: "transparent",
-          border: "none",
-          color: p.active ? "var(--accent)" : "var(--fg-1)",
-          textAlign: "left",
-          cursor: "pointer",
-        }}
-        onClick={p.onSelect}
+        type="button"
+        className={`${s.rowLabel} ${s.rowButton} ${props.active ? s.activeRow : ""}`}
+        onClick={() => props.onSelect(props.row)}
       >
-        {p.row + 1}. {p.label}
+        {props.row + 1}. {props.label}
       </button>
-      {Array.from({ length: p.stepCount }, (_, step) => {
-        const cell = p.steps[step];
+      {Array.from({ length: props.stepCount }, (_, step) => {
+        const cell = props.steps[step];
         const on = !!cell?.on;
-        const beatStart = step % p.beatsPerStep === 0;
-        const cn = [s.cell, on ? s.on : "", beatStart ? s.beatStart : ""]
+        const beatStart = step % props.stepsPerBeat === 0;
+        const className = [s.cell, on ? s.on : "", beatStart ? s.beatStart : ""]
           .filter(Boolean)
           .join(" ");
-        return <div key={step} className={cn} data-step={step} onClick={() => p.onToggle(step)} />;
+        return (
+          <button
+            type="button"
+            key={step}
+            className={className}
+            data-step={step}
+            role="gridcell"
+            aria-pressed={on}
+            aria-label={`${props.label} ${step + 1}번 스텝`}
+            onPointerDown={(event) => {
+              if (event.button === 0) capturePointer(event.currentTarget, event.pointerId);
+            }}
+            onPointerUp={(event) => releasePointer(event.currentTarget, event.pointerId)}
+            onPointerCancel={(event) => releasePointer(event.currentTarget, event.pointerId)}
+            onClick={() => props.onToggle(props.row, step)}
+          />
+        );
       })}
     </>
   );
+});
+
+interface VelocityControlProps {
+  row: number;
+  step: number;
+  value: number;
+  onChange: (row: number, step: number, value: number) => void;
 }
+
+const VelocityControl = memo(function VelocityControl({ row, step, value, onChange }: VelocityControlProps) {
+  const pointerRef = useRef<number | null>(null);
+
+  const applyPointer = (event: React.PointerEvent<HTMLDivElement>): void => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    onChange(row, step, 1 - (event.clientY - rect.top) / Math.max(1, rect.height));
+  };
+
+  const finishPointer = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (pointerRef.current !== event.pointerId) return;
+    pointerRef.current = null;
+    useHistoryStore.getState().endGroup();
+    releasePointer(event.currentTarget, event.pointerId);
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const stepSize = event.shiftKey ? 0.01 : 0.05;
+    let next: number | null = null;
+    if (event.key === "ArrowUp" || event.key === "ArrowRight") next = value + stepSize;
+    if (event.key === "ArrowDown" || event.key === "ArrowLeft") next = value - stepSize;
+    if (event.key === "Home") next = 0.05;
+    if (event.key === "End") next = 1;
+    if (next === null) return;
+    event.preventDefault();
+    useHistoryStore.getState().pushBefore("스텝 벨로시티");
+    onChange(row, step, next);
+  };
+
+  return (
+    <div
+      className={s.velBar}
+      role="slider"
+      tabIndex={0}
+      aria-label={`${row + 1}행 ${step + 1}번 스텝 벨로시티`}
+      aria-valuemin={5}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(value * 100)}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        pointerRef.current = event.pointerId;
+        useHistoryStore.getState().beginGroup("스텝 벨로시티");
+        capturePointer(event.currentTarget, event.pointerId);
+        applyPointer(event);
+      }}
+      onPointerMove={(event) => {
+        if (pointerRef.current === event.pointerId) applyPointer(event);
+      }}
+      onPointerUp={finishPointer}
+      onPointerCancel={finishPointer}
+      onLostPointerCapture={finishPointer}
+      onKeyDown={onKeyDown}
+    >
+      <div className={s.velFill} style={{ height: `${value * 100}%` }} />
+    </div>
+  );
+});

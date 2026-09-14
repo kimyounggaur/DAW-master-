@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { useTransportStore } from "@/state/transportStore";
-import { TimelineCanvas } from "./TimelineCanvas";
+import { TimelineCanvas, type HitResult } from "./TimelineCanvas";
 import { HEADER_W } from "./timelineGeom";
 import { attachClipDragHandler } from "./ClipDragHandler";
 import { TrackHeaders } from "./TrackHeaders";
@@ -10,11 +10,15 @@ import { putSample, getDecodedSample, getSampleMeta } from "@/storage/opfs";
 import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
 import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
-import { secondsToBeats } from "@/model/time";
+import { secondsToBeats, snapBeat } from "@/model/time";
+import { useHistoryStore } from "@/state/historyStore";
 import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
+import type { Project } from "@/model/project";
+import type { TrackType } from "@/model/track";
 import s from "./Timeline.module.css";
 
 const SAMPLE_TRANSFER_TYPE = "application/x-flowdaw-sample";
+const DEVICE_TRANSFER_TYPE = "application/x-flowdaw-device";
 const PERF_ENABLED = isPerfOverlayEnabled();
 
 export function Timeline() {
@@ -24,10 +28,12 @@ export function Timeline() {
   const contentCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tcRef = useRef<TimelineCanvas | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<
-    | { x: number; y: number; clipId: string | null; trackId: string | null }
-    | null
-  >(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    clipId: string | null;
+    trackId: string | null;
+  } | null>(null);
   const addTrack = useProjectStore((st) => st.addTrack);
   const setInstrument = useProjectStore((st) => st.setInstrument);
   const addClip = useProjectStore((st) => st.addClip);
@@ -37,18 +43,20 @@ export function Timeline() {
     const content = contentCanvasRef.current;
     const overlay = overlayCanvasRef.current;
     if (!background || !content || !overlay) return;
-    const tc = new TimelineCanvas({ background, content, overlay }, {
-      getProject: () => useProjectStore.getState().project,
-      getZoomX: () => useUiStore.getState().zoomX,
-      getZoomY: () => useUiStore.getState().zoomY,
-      getScrollX: () => useUiStore.getState().scrollX,
-      getScrollY: () => useUiStore.getState().scrollY,
-      getPositionBeats,
-      subscribePosition,
-      getSelectedClipId: () => useUiStore.getState().selectedClipId,
-      getSelectedTrackId: () => useUiStore.getState().selectedTrackId,
-      getLoop: () => useTransportStore.getState().loop,
-    });
+    const tc = new TimelineCanvas(
+      { background, content, overlay },
+      {
+        getProject: () => useProjectStore.getState().project,
+        getZoomX: () => useUiStore.getState().zoomX,
+        getZoomY: () => useUiStore.getState().zoomY,
+        getScrollX: () => useUiStore.getState().scrollX,
+        getScrollY: () => useUiStore.getState().scrollY,
+        getPositionBeats,
+        subscribePosition,
+        getSelectedClipIds: () => useUiStore.getState().selectedClipIds,
+        getLoop: () => useTransportStore.getState().loop,
+      },
+    );
     tcRef.current = tc;
 
     const unsubProject = useProjectStore.subscribe((state, previous) => {
@@ -67,7 +75,7 @@ export function Timeline() {
       ) {
         tc.invalidateViewport();
       } else if (
-        state.selectedClipId !== previous.selectedClipId ||
+        state.selectedClipIds !== previous.selectedClipIds ||
         state.selectedTrackId !== previous.selectedTrackId
       ) {
         tc.invalidateContent();
@@ -84,7 +92,12 @@ export function Timeline() {
           x: e.clientX,
           y: e.clientY,
           clipId: hit.kind === "clip" ? hit.clipId : null,
-          trackId: hit.kind === "track-header" ? hit.trackId : null,
+          trackId:
+            hit.kind === "track-header" || hit.kind === "empty"
+              ? hit.trackId
+              : hit.kind === "clip"
+                ? (useProjectStore.getState().project.clips[hit.clipId]?.trackId ?? null)
+                : null,
         });
       },
     });
@@ -137,15 +150,24 @@ export function Timeline() {
       if (kick && snare && hh) {
         for (let i = 0; i < 16; i += 4) {
           const s = kick[i];
-          if (s) { s.on = true; s.velocity = 1; }
+          if (s) {
+            s.on = true;
+            s.velocity = 1;
+          }
         }
         for (let i = 4; i < 16; i += 8) {
           const s = snare[i];
-          if (s) { s.on = true; s.velocity = 0.9; }
+          if (s) {
+            s.on = true;
+            s.velocity = 0.9;
+          }
         }
         for (let i = 0; i < 16; i += 2) {
           const s = hh[i];
-          if (s) { s.on = true; s.velocity = 0.7; }
+          if (s) {
+            s.on = true;
+            s.velocity = 0.7;
+          }
         }
       }
       useProjectStore.getState().setClipSteps(clipId, steps);
@@ -158,43 +180,58 @@ export function Timeline() {
     const transferTypes = Array.from(e.dataTransfer.types);
     const hasFiles = transferTypes.includes("Files");
     const hasInternalSample = transferTypes.includes(SAMPLE_TRANSFER_TYPE);
-    if (!hasFiles && !hasInternalSample) return;
+    const hasDevice = transferTypes.includes(DEVICE_TRANSFER_TYPE);
+    if (!hasFiles && !hasInternalSample && !hasDevice) return;
 
     e.preventDefault();
+    tcRef.current?.setDropOverlay(null);
     const files = hasFiles ? Array.from(e.dataTransfer.files) : [];
     const internalSampleId = hasInternalSample
       ? e.dataTransfer.getData(SAMPLE_TRANSFER_TYPE).trim()
       : "";
-    if (!files.length && !internalSampleId) return;
+    const device = hasDevice
+      ? parseDevicePayload(e.dataTransfer.getData(DEVICE_TRANSFER_TYPE))
+      : null;
+    if (!files.length && !internalSampleId && !device) return;
 
-    await engine.init();
-    const project = useProjectStore.getState().project;
-    const ui = useUiStore.getState();
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    const ui = useUiStore.getState();
+    const project = useProjectStore.getState().project;
     const beatRaw = Math.max(0, (x - HEADER_W + ui.scrollX) / ui.zoomX);
-    const beat = Math.round(beatRaw / 0.25) * 0.25;
-
-    let dropTrackId: string | null = null;
+    const beat = snapBeat(beatRaw, ui.snap, project.meta.timeSig);
     const tc = tcRef.current;
-    if (tc) {
-      const hit = tc.hitTest(x, y);
-      if (hit.kind === "track-header") dropTrackId = hit.trackId;
-      else if (hit.kind === "empty" && hit.trackId) dropTrackId = hit.trackId;
-      else if (hit.kind === "clip") {
-        const c = project.clips[hit.clipId];
-        if (c) dropTrackId = c.trackId;
+    const dropTrackId = tc ? trackIdFromHit(tc.hitTest(x, y), project) : null;
+    const hoveredTrack = project.tracks.find((track) => track.id === dropTrackId);
+
+    if (device) {
+      if (!hoveredTrack || !canDropDevice(device, hoveredTrack.type)) {
+        ui.showToast("이 트랙에는 해당 장치를 놓을 수 없습니다.", "error");
+        return;
       }
+      useHistoryStore.getState().beginGroup("장치 추가");
+      if (device.category === "instrument") {
+        useProjectStore.getState().setInstrument(hoveredTrack.id, device.kind);
+      } else {
+        useProjectStore.getState().upsertDevice(hoveredTrack.id, device.kind);
+      }
+      useHistoryStore.getState().endGroup();
+      ui.selectTrack(hoveredTrack.id);
+      ui.showToast(`${device.kind} 추가 완료`, "success");
+      return;
     }
-    const targetTrack =
-      (dropTrackId && project.tracks.find((t) => t.id === dropTrackId && t.type === "audio")) ||
-      project.tracks.find((t) => t.type === "audio");
+
+    if (hoveredTrack && hoveredTrack.type !== "audio") {
+      ui.showToast("오디오 샘플은 오디오 트랙에만 놓을 수 있습니다.", "error");
+      return;
+    }
+    await engine.init();
     let audioTrackId: string;
-    if (targetTrack) {
-      audioTrackId = targetTrack.id;
+    if (hoveredTrack) {
+      audioTrackId = hoveredTrack.id;
     } else {
       audioTrackId = useProjectStore.getState().addTrack("audio");
     }
@@ -206,44 +243,106 @@ export function Timeline() {
         const buf = await getDecodedSample(internalSampleId);
         if (!buf) throw new Error("Sample not found");
         const lengthBeats = secondsToBeats(buf.duration, project.meta.bpm);
-        const clipId = useProjectStore.getState().addClip(audioTrackId, "audio", beat, lengthBeats, {
-          name: originalName.replace(/\.[^/.]+$/, ""),
-          sampleId: internalSampleId,
-        });
+        useHistoryStore.getState().beginGroup("샘플 추가");
+        const clipId = useProjectStore
+          .getState()
+          .addClip(audioTrackId, "audio", beat, lengthBeats, {
+            name: originalName.replace(/\.[^/.]+$/, ""),
+            sampleId: internalSampleId,
+          });
+        useHistoryStore.getState().endGroup();
         void preloadPeaks(internalSampleId);
-        useUiStore.getState().selectClip(clipId);
-        useUiStore.getState().showToast(`샘플 추가 완료: ${originalName}`, "success");
+        ui.selectTrack(audioTrackId);
+        ui.selectClips([clipId], "replace");
+        ui.showToast(`샘플 추가 완료: ${originalName}`, "success");
       } catch {
-        useUiStore.getState().showToast(`샘플 추가 실패: ${originalName}`, "error");
+        useHistoryStore.getState().endGroup();
+        ui.showToast(`샘플 추가 실패: ${originalName}`, "error");
       }
       return;
     }
 
+    useHistoryStore.getState().beginGroup("오디오 파일 가져오기");
+    const importedClipIds: string[] = [];
     for (const file of files) {
       try {
         const sampleId = await putSample(file, file.name);
         const buf = await getDecodedSample(sampleId);
         if (!buf) continue;
         const lengthBeats = secondsToBeats(buf.duration, project.meta.bpm);
-        const clipId = useProjectStore.getState().addClip(audioTrackId, "audio", beat, lengthBeats, {
-          name: file.name.replace(/\.[^/.]+$/, ""),
-          sampleId,
-        });
+        const clipId = useProjectStore
+          .getState()
+          .addClip(audioTrackId, "audio", beat, lengthBeats, {
+            name: file.name.replace(/\.[^/.]+$/, ""),
+            sampleId,
+          });
+        importedClipIds.push(clipId);
         void preloadPeaks(sampleId);
-        useUiStore.getState().selectClip(clipId);
-        useUiStore.getState().showToast(`임포트 완료: ${file.name} (${buf.duration.toFixed(2)}s)`, "success");
+        ui.showToast(`임포트 완료: ${file.name} (${buf.duration.toFixed(2)}s)`, "success");
       } catch {
-        useUiStore.getState().showToast(`임포트 실패: ${file.name}`, "error");
+        ui.showToast(`임포트 실패: ${file.name}`, "error");
       }
+    }
+    useHistoryStore.getState().endGroup();
+    if (importedClipIds.length > 0) {
+      ui.selectTrack(audioTrackId);
+      ui.selectClips(importedClipIds, "replace");
     }
   };
 
   const onDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     const transferTypes = Array.from(e.dataTransfer.types);
-    if (transferTypes.includes("Files") || transferTypes.includes(SAMPLE_TRANSFER_TYPE)) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
+    const hasFiles = transferTypes.includes("Files");
+    const hasSample = transferTypes.includes(SAMPLE_TRANSFER_TYPE);
+    const hasDevice = transferTypes.includes(DEVICE_TRANSFER_TYPE);
+    if (!hasFiles && !hasSample && !hasDevice) return;
+    e.preventDefault();
+
+    const canvas = overlayCanvasRef.current;
+    const timeline = tcRef.current;
+    if (!canvas || !timeline) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const project = useProjectStore.getState().project;
+    const ui = useUiStore.getState();
+    const trackId = trackIdFromHit(timeline.hitTest(x, y), project);
+    const track = project.tracks.find((candidate) => candidate.id === trackId);
+    const beat = snapBeat(
+      Math.max(0, (x - HEADER_W + ui.scrollX) / ui.zoomX),
+      ui.snap,
+      project.meta.timeSig,
+    );
+
+    if (!track) {
+      timeline.setDropOverlay(null);
+      e.dataTransfer.dropEffect = hasDevice ? "none" : "copy";
+      return;
     }
+    const device = hasDevice
+      ? parseDevicePayload(e.dataTransfer.getData(DEVICE_TRANSFER_TYPE))
+      : null;
+    const valid = device ? canDropDevice(device, track.type) : track.type === "audio";
+    const sampleId = hasSample ? e.dataTransfer.getData(SAMPLE_TRANSFER_TYPE).trim() : "";
+    const sampleMeta = sampleId ? getSampleMeta(sampleId) : null;
+    const lengthBeats = sampleMeta?.duration
+      ? secondsToBeats(sampleMeta.duration, project.meta.bpm)
+      : project.meta.timeSig[0];
+    timeline.setDropOverlay({
+      trackId: track.id,
+      startBeat: beat,
+      lengthBeats,
+      invalid: !valid,
+      label: device?.kind ?? (hasFiles ? "Audio file" : "Sample"),
+      fullTrack: Boolean(device),
+    });
+    e.dataTransfer.dropEffect = valid ? "copy" : "none";
+  };
+
+  const onDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    const next = e.relatedTarget;
+    if (next instanceof Node && e.currentTarget.contains(next)) return;
+    tcRef.current?.setDropOverlay(null);
   };
 
   return (
@@ -254,6 +353,7 @@ export function Timeline() {
       onClick={() => setCtxMenu(null)}
       onDrop={onDrop}
       onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
     >
       <canvas
         ref={backgroundCanvasRef}
@@ -271,13 +371,24 @@ export function Timeline() {
         ref={overlayCanvasRef}
         className={`${s.canvas} ${s.overlayCanvas}`}
         data-timeline-layer="overlay"
+        tabIndex={0}
+        role="application"
+        aria-label="타임라인 클립 편집 영역"
       />
       <TrackHeaders />
       <div className={s.addTrack}>
-        <button className={s.addBtn} onClick={() => onAddTrack("instrument")}>+ Instrument</button>
-        <button className={s.addBtn} onClick={() => onAddTrack("audio")}>+ Audio</button>
-        <button className={s.addBtn} onClick={() => onAddTrack("drum")}>+ Drum</button>
-        <button className={`${s.addBtn} ${s.demoBtn}`} onClick={onAddDemoDrum}>+ Demo Drums</button>
+        <button className={s.addBtn} onClick={() => onAddTrack("instrument")}>
+          + Instrument
+        </button>
+        <button className={s.addBtn} onClick={() => onAddTrack("audio")}>
+          + Audio
+        </button>
+        <button className={s.addBtn} onClick={() => onAddTrack("drum")}>
+          + Drum
+        </button>
+        <button className={`${s.addBtn} ${s.demoBtn}`} onClick={onAddDemoDrum}>
+          + Demo Drums
+        </button>
       </div>
       {ctxMenu && (
         <div
@@ -290,7 +401,12 @@ export function Timeline() {
               <button
                 className={s.contextMenuItem}
                 onClick={() => {
-                  useUiStore.getState().selectClip(ctxMenu.clipId);
+                  const clipId = ctxMenu.clipId;
+                  const clip = clipId ? useProjectStore.getState().project.clips[clipId] : null;
+                  if (clip) {
+                    useUiStore.getState().selectTrack(clip.trackId);
+                    useUiStore.getState().selectClips([clip.id], "replace");
+                  }
                   setCtxMenu(null);
                 }}
               >
@@ -303,18 +419,12 @@ export function Timeline() {
                     const project = useProjectStore.getState().project;
                     const c = project.clips[ctxMenu.clipId];
                     if (c) {
-                      const newId = useProjectStore.getState().addClip(
-                        c.trackId,
-                        c.type,
-                        c.startBeat + c.lengthBeats,
-                        c.lengthBeats,
-                        c.type === "pattern"
-                          ? { stepCount: c.stepCount, steps: JSON.parse(JSON.stringify(c.steps)), swing: c.swing }
-                          : c.type === "midi"
-                            ? { notes: JSON.parse(JSON.stringify(c.notes)) }
-                            : { sampleId: c.sampleId, offsetBeats: c.offsetBeats, gainDb: c.gainDb, fadeInBeats: c.fadeInBeats, fadeOutBeats: c.fadeOutBeats, pitchSemitones: c.pitchSemitones },
-                      );
-                      useUiStore.getState().selectClip(newId);
+                      useHistoryStore.getState().beginGroup("클립 복제");
+                      const [newId] = useProjectStore
+                        .getState()
+                        .duplicateClips([c.id], { beatOffset: c.lengthBeats });
+                      useHistoryStore.getState().endGroup();
+                      if (newId) useUiStore.getState().selectClips([newId], "replace");
                     }
                   }
                   setCtxMenu(null);
@@ -325,7 +435,12 @@ export function Timeline() {
               <button
                 className={`${s.contextMenuItem} ${s.danger}`}
                 onClick={() => {
-                  if (ctxMenu.clipId) useProjectStore.getState().deleteClip(ctxMenu.clipId);
+                  if (ctxMenu.clipId) {
+                    useHistoryStore.getState().beginGroup("클립 삭제");
+                    useProjectStore.getState().deleteClips([ctxMenu.clipId]);
+                    useHistoryStore.getState().endGroup();
+                    useUiStore.getState().selectClips([], "replace");
+                  }
                   setCtxMenu(null);
                 }}
               >
@@ -346,14 +461,53 @@ export function Timeline() {
           )}
         </div>
       )}
-      <span style={{ position: "absolute", left: 4, top: 4, fontSize: 10, color: "var(--fg-2)", pointerEvents: "none" }}>
+      <span
+        style={{
+          position: "absolute",
+          left: 4,
+          top: 4,
+          fontSize: 10,
+          color: "var(--fg-2)",
+          pointerEvents: "none",
+        }}
+      >
         Ctrl+휠 줌 · Shift+휠 가로 스크롤 · 휠 세로 스크롤
-      </span>
-      <span style={{ position: "absolute", right: 8, top: 4, fontSize: 10, color: "var(--fg-2)", pointerEvents: "none" }}>
-        헤더 너비 {HEADER_W}px
       </span>
     </div>
   );
+}
+
+interface DeviceDragPayload {
+  kind: string;
+  category: "effect" | "instrument";
+}
+
+function parseDevicePayload(raw: string): DeviceDragPayload | null {
+  const value = raw.trim();
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<DeviceDragPayload>;
+    if (
+      typeof parsed.kind === "string" &&
+      (parsed.category === "effect" || parsed.category === "instrument")
+    ) {
+      return { kind: parsed.kind, category: parsed.category };
+    }
+  } catch {
+    return { kind: value, category: "effect" };
+  }
+  return null;
+}
+
+function canDropDevice(payload: DeviceDragPayload, trackType: TrackType): boolean {
+  if (payload.category === "effect") return true;
+  return payload.kind === "drumSampler" ? trackType === "drum" : trackType === "instrument";
+}
+
+function trackIdFromHit(hit: HitResult, project: Project): string | null {
+  if (hit.kind === "track-header" || hit.kind === "empty") return hit.trackId;
+  if (hit.kind === "clip") return project.clips[hit.clipId]?.trackId ?? null;
+  return null;
 }
 
 function hasBackgroundLayoutChanged(

@@ -36,6 +36,18 @@ export interface AddSendOptions {
   preFader?: boolean;
 }
 
+export interface ClipUpdate {
+  clipId: string;
+  patch: Partial<Clip>;
+}
+
+export interface DuplicateClipsOptions {
+  /** Relative offset applied to every copied clip. */
+  beatOffset?: number;
+  /** Align the earliest copied clip to this absolute beat. */
+  targetBeat?: number;
+}
+
 function normalizeSendAmount(amountDb: number): number | null {
   if (!Number.isFinite(amountDb)) return null;
   return Math.max(SEND_MIN_DB, Math.min(SEND_MAX_DB, amountDb));
@@ -92,6 +104,34 @@ function validateSendRoute(
 
 function showRoutingError(message: string): void {
   useUiStore.getState().showToast(message, "error");
+}
+
+export function trackAcceptsClip(track: Readonly<Track>, clip: Readonly<Clip>): boolean {
+  if (track.name === "Metronome") return false;
+  if (clip.type === "audio") return track.type === "audio";
+  if (clip.type === "midi") return track.type === "instrument";
+  return track.type === "drum";
+}
+
+function removeClipReferences(track: Track, clipId: string): void {
+  track.timelineClips = track.timelineClips.filter((id) => id !== clipId);
+  track.launcherSlots = track.launcherSlots.map((id) => (id === clipId ? null : id));
+}
+
+function cloneClipWithNewIds(clip: Readonly<Clip>, id: string): Clip {
+  if (clip.type === "audio") return { ...clip, id };
+  if (clip.type === "midi") {
+    return {
+      ...clip,
+      id,
+      notes: clip.notes.map((note) => ({ ...note, id: newId() })),
+    };
+  }
+  return {
+    ...clip,
+    id,
+    steps: clip.steps.map((row) => row.map((step) => ({ ...step }))),
+  };
 }
 
 function createTrack(type: TrackType, name: string): Track {
@@ -185,6 +225,14 @@ export interface ProjectState {
   moveClip: (clipId: string, newStartBeat: number) => void;
   resizeClip: (clipId: string, newLengthBeats: number) => void;
   deleteClip: (clipId: string) => void;
+  deleteClips: (ids: readonly string[]) => void;
+  updateClips: (updates: ReadonlyArray<ClipUpdate>) => void;
+  duplicateClips: (ids: readonly string[], options?: DuplicateClipsOptions) => string[];
+  moveClipsToTrack: (
+    ids: readonly string[],
+    targetTrackId: string,
+    beatDelta?: number,
+  ) => boolean;
   splitClip: (clipId: string, atBeat: number) => void;
   updateClip: (clipId: string, patch: Partial<Clip>) => void;
   setClipNotes: (clipId: string, notes: Note[]) => void;
@@ -459,13 +507,143 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const c = s.project.clips[clipId];
         if (!c) return;
         const t = s.project.tracks.find((x) => x.id === c.trackId);
-        if (t) {
-          t.timelineClips = t.timelineClips.filter((id) => id !== clipId);
-          t.launcherSlots = t.launcherSlots.map((id) => (id === clipId ? null : id));
-        }
+        if (t) removeClipReferences(t, clipId);
         delete s.project.clips[clipId];
       }),
     ),
+
+  deleteClips: (ids) => {
+    const uniqueIds = new Set(ids);
+    if (uniqueIds.size === 0) return;
+    set(
+      produce((s: ProjectState) => {
+        let changed = false;
+        for (const clipId of uniqueIds) {
+          const clip = s.project.clips[clipId];
+          if (!clip) continue;
+          const track = s.project.tracks.find((candidate) => candidate.id === clip.trackId);
+          if (track) removeClipReferences(track, clipId);
+          delete s.project.clips[clipId];
+          changed = true;
+        }
+        if (changed) s.project.meta.updatedAt = Date.now();
+      }),
+    );
+  },
+
+  updateClips: (updates) => {
+    if (updates.length === 0) return;
+    set(
+      produce((s: ProjectState) => {
+        let changed = false;
+        for (const { clipId, patch } of updates) {
+          const clip = s.project.clips[clipId];
+          if (!clip) continue;
+
+          const requestedTrackId = patch.trackId;
+          if (requestedTrackId && requestedTrackId !== clip.trackId) {
+            const target = s.project.tracks.find((track) => track.id === requestedTrackId);
+            if (!target || !trackAcceptsClip(target, clip)) continue;
+            const source = s.project.tracks.find((track) => track.id === clip.trackId);
+            if (source) removeClipReferences(source, clipId);
+            if (!target.timelineClips.includes(clipId)) target.timelineClips.push(clipId);
+            clip.trackId = requestedTrackId;
+            changed = true;
+          }
+
+          const safePatch = { ...patch } as Partial<Clip> & Record<string, unknown>;
+          delete safePatch.id;
+          delete safePatch.type;
+          delete safePatch.trackId;
+          if (typeof safePatch.startBeat === "number") {
+            safePatch.startBeat = Number.isFinite(safePatch.startBeat)
+              ? Math.max(0, safePatch.startBeat)
+              : clip.startBeat;
+          } else if ("startBeat" in safePatch) {
+            delete safePatch.startBeat;
+          }
+          if (typeof safePatch.lengthBeats === "number") {
+            safePatch.lengthBeats = Number.isFinite(safePatch.lengthBeats)
+              ? Math.max(0.25, safePatch.lengthBeats)
+              : clip.lengthBeats;
+          } else if ("lengthBeats" in safePatch) {
+            delete safePatch.lengthBeats;
+          }
+          if (
+            clip.type === "audio" &&
+            typeof safePatch.offsetBeats === "number"
+          ) {
+            safePatch.offsetBeats = Number.isFinite(safePatch.offsetBeats)
+              ? Math.max(0, safePatch.offsetBeats)
+              : clip.offsetBeats;
+          } else if ("offsetBeats" in safePatch) {
+            delete safePatch.offsetBeats;
+          }
+          Object.assign(clip, safePatch);
+          changed = true;
+        }
+        if (changed) s.project.meta.updatedAt = Date.now();
+      }),
+    );
+  },
+
+  duplicateClips: (ids, options = {}) => {
+    const project = get().project;
+    const sourceClips = [...new Set(ids)]
+      .map((id) => project.clips[id])
+      .filter((clip): clip is Clip => clip !== undefined);
+    if (sourceClips.length === 0) return [];
+
+    const earliestBeat = Math.min(...sourceClips.map((clip) => clip.startBeat));
+    const requestedOffset = options.targetBeat === undefined
+      ? (options.beatOffset ?? 0)
+      : options.targetBeat - earliestBeat;
+    const finiteOffset = Number.isFinite(requestedOffset) ? requestedOffset : 0;
+    const beatOffset = Math.max(finiteOffset, -earliestBeat);
+    const duplicates = sourceClips.map((clip) => {
+      const id = newId();
+      const duplicate = cloneClipWithNewIds(clip, id);
+      duplicate.startBeat = Math.max(0, clip.startBeat + beatOffset);
+      return duplicate;
+    });
+
+    set(
+      produce((s: ProjectState) => {
+        for (const duplicate of duplicates) {
+          const track = s.project.tracks.find((candidate) => candidate.id === duplicate.trackId);
+          if (!track || !trackAcceptsClip(track, duplicate)) continue;
+          s.project.clips[duplicate.id] = duplicate;
+          track.timelineClips.push(duplicate.id);
+        }
+        s.project.meta.updatedAt = Date.now();
+      }),
+    );
+    return duplicates.map((clip) => clip.id);
+  },
+
+  moveClipsToTrack: (ids, targetTrackId, beatDelta = 0) => {
+    const state = get();
+    const target = state.project.tracks.find((track) => track.id === targetTrackId);
+    const clips = [...new Set(ids)]
+      .map((id) => state.project.clips[id])
+      .filter((clip): clip is Clip => clip !== undefined);
+    if (!target || clips.length === 0 || clips.some((clip) => !trackAcceptsClip(target, clip))) {
+      return false;
+    }
+
+    const minimumStart = Math.min(...clips.map((clip) => clip.startBeat));
+    const safeDelta = Math.max(Number.isFinite(beatDelta) ? beatDelta : 0, -minimumStart);
+    get().updateClips(
+      clips.map((clip) => ({
+        clipId: clip.id,
+        patch: {
+          trackId: targetTrackId,
+          startBeat: clip.startBeat + safeDelta,
+        },
+      })),
+    );
+    return true;
+  },
 
   splitClip: (clipId, atBeat) =>
     set(
@@ -473,13 +651,16 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const c = s.project.clips[clipId];
         if (!c) return;
         if (atBeat <= c.startBeat || atBeat >= c.startBeat + c.lengthBeats) return;
+        const leftLength = atBeat - c.startBeat;
         const newLen = c.startBeat + c.lengthBeats - atBeat;
         const newId2 = newId();
-        const cloned: Clip = JSON.parse(JSON.stringify(c));
-        cloned.id = newId2;
+        const cloned = cloneClipWithNewIds(c, newId2);
         cloned.startBeat = atBeat;
         cloned.lengthBeats = newLen;
-        c.lengthBeats = atBeat - c.startBeat;
+        if (cloned.type === "audio") {
+          cloned.offsetBeats += leftLength * 2 ** (cloned.pitchSemitones / 12);
+        }
+        c.lengthBeats = leftLength;
         s.project.clips[newId2] = cloned;
         const t = s.project.tracks.find((x) => x.id === c.trackId);
         if (t) t.timelineClips.push(newId2);

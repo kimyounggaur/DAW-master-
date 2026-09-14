@@ -1,7 +1,7 @@
 import s from "@/ui/layout/RightInspector.module.css";
 import type { AudioClip, Clip } from "@/model/clip";
 import { useProjectStore } from "@/state/projectStore";
-import { useUiStore } from "@/state/uiStore";
+import { primarySelectedClipId, useUiStore } from "@/state/uiStore";
 
 const AUDIO_GAIN_DB_MIN = -60;
 const AUDIO_GAIN_DB_MAX = 12;
@@ -25,7 +25,7 @@ function updateBoundedNumber(
 
 export function Inspector() {
   const selectedTrackId = useUiStore((st) => st.selectedTrackId);
-  const selectedClipId = useUiStore((st) => st.selectedClipId);
+  const selectedClipId = useUiStore(primarySelectedClipId);
   const project = useProjectStore((st) => st.project);
 
   const clip = selectedClipId ? project.clips[selectedClipId] : null;

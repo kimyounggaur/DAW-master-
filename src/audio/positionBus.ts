@@ -9,6 +9,7 @@ import {
 export type PositionListener = (beat: number) => void;
 export type PositionDiscontinuity =
   | "play"
+  | "pause"
   | "stop"
   | "seek"
   | "bpm"
@@ -105,15 +106,19 @@ export function configurePositionBus(
   notify(preservedBeat);
 }
 
-/** @internal Reanchor on a play/stop transition. */
-export function setPositionPlaying(isPlaying: boolean, resetBeat?: number): void {
+/** @internal Reanchor on a play/pause/stop transition. */
+export function setPositionPlaying(
+  isPlaying: boolean,
+  resetBeat?: number,
+  stoppedReason: "pause" | "stop" = "stop",
+): void {
   const ctxTime = now();
   const currentBeat = currentBeatAt(ctxTime);
   playing = isPlaying;
   frozenBeat = resetBeat === undefined ? currentBeat : safeBeat(resetBeat);
   reanchor(ctxTime, frozenBeat, bpm);
   notify(frozenBeat);
-  notifyDiscontinuity(isPlaying ? "play" : "stop", ctxTime, frozenBeat);
+  notifyDiscontinuity(isPlaying ? "play" : stoppedReason, ctxTime, frozenBeat);
 }
 
 /** @internal Preserve the current beat while changing the tempo anchor. */

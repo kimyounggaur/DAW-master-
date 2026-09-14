@@ -3,6 +3,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
+  background: var(--bg-1);
 }
 .canvas {
   position: absolute;
@@ -39,25 +40,6 @@
   background: var(--bg-2);
   color: var(--accent);
   border: 1px solid var(--accent);
-}
-
-.scrollY {
-  position: absolute;
-  top: 24px;
-  right: 0;
-  bottom: 0;
-  width: 10px;
-  background: transparent;
-  z-index: 4;
-}
-.scrollX {
-  position: absolute;
-  left: 200px;
-  right: 0;
-  bottom: 0;
-  height: 10px;
-  background: transparent;
-  z-index: 4;
 }
 
 .contextMenu {

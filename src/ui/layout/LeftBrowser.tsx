@@ -108,11 +108,21 @@ function InstrumentsPanel() {
   return (
     <>
       <div className={s.section}>내장 악기</div>
-      <div className={s.item} draggable data-instrument="simpleSynth">
+      <div
+        className={s.item}
+        draggable
+        data-instrument="simpleSynth"
+        onDragStart={(event) => startDeviceDrag(event, "simpleSynth", "instrument")}
+      >
         <span className={s.name}>Simple Synth</span>
         <span className={s.meta}>Synth</span>
       </div>
-      <div className={s.item} draggable data-instrument="drumSampler">
+      <div
+        className={s.item}
+        draggable
+        data-instrument="drumSampler"
+        onDragStart={(event) => startDeviceDrag(event, "drumSampler", "instrument")}
+      >
         <span className={s.name}>Drum Sampler</span>
         <span className={s.meta}>Drum</span>
       </div>
@@ -132,13 +142,28 @@ function EffectsPanel() {
     <>
       <div className={s.section}>이펙트</div>
       {fx.map((f) => (
-        <div key={f.kind} className={s.item} draggable data-effect={f.kind}>
+        <div
+          key={f.kind}
+          className={s.item}
+          draggable
+          data-effect={f.kind}
+          onDragStart={(event) => startDeviceDrag(event, f.kind, "effect")}
+        >
           <span className={s.name}>{f.name}</span>
           <span className={s.meta}>{f.group}</span>
         </div>
       ))}
     </>
   );
+}
+
+function startDeviceDrag(
+  event: React.DragEvent<HTMLDivElement>,
+  kind: string,
+  category: "effect" | "instrument",
+): void {
+  event.dataTransfer.setData("application/x-flowdaw-device", JSON.stringify({ kind, category }));
+  event.dataTransfer.effectAllowed = "copy";
 }
 
 function TemplatesPanel() {

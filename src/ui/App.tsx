@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ExportDialog } from "./common/ExportDialog";
+import { ShortcutHelp } from "./common/ShortcutHelp";
 import { Onboarding } from "./onboarding/Onboarding";
 import { TopBar } from "./layout/TopBar";
 import { LeftBrowser } from "./layout/LeftBrowser";
@@ -7,7 +8,6 @@ import { RightInspector } from "./layout/RightInspector";
 import { BottomPanel } from "./layout/BottomPanel";
 import { MainArea } from "./layout/MainArea";
 import { useUiStore } from "@/state/uiStore";
-import { useTransportStore } from "@/state/transportStore";
 import { engine } from "@/audio/engine";
 import { startTransportClock, stopTransportClock } from "@/audio/transport";
 import { startScheduler, stopScheduler, resyncScheduleAt } from "@/audio/scheduler";
@@ -18,7 +18,6 @@ import { ensureAllInstruments } from "@/audio/instruments/hosting";
 import { subscribeDeviceSync } from "@/audio/devices/chain";
 import { startAutosave, loadLatestProject } from "@/storage/autosave";
 import { loadSampleMetadata } from "@/storage/opfs";
-import { useHistoryStore } from "@/state/historyStore";
 import { subscribePositionDiscontinuity } from "@/audio/positionBus";
 import {
   cleanupPlayback,
@@ -34,6 +33,7 @@ import {
   isPerfOverlayEnabled,
   recordRender,
 } from "@/lib/perf";
+import { installGlobalShortcuts } from "./shortcuts";
 import s from "./App.module.css";
 
 const PERF_ENABLED = isPerfOverlayEnabled();
@@ -44,6 +44,7 @@ export function App() {
   const bottomVisible = useUiStore((st) => st.bottomVisible);
   const mainView = useUiStore((st) => st.mainView);
   const [exportOpen, setExportOpen] = useState(false);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
 
   useEffect(() => {
     const stopPerfOverlay = installPerfOverlay();
@@ -109,33 +110,10 @@ export function App() {
   }, [mainView]);
 
   useEffect(() => {
-    const onKey = async (e: KeyboardEvent) => {
-      const tgt = e.target;
-      if (tgt instanceof HTMLInputElement || tgt instanceof HTMLTextAreaElement) return;
-      const isCmd = e.ctrlKey || e.metaKey;
-      if (isCmd && (e.key === "z" || e.key === "Z")) {
-        e.preventDefault();
-        if (e.shiftKey) useHistoryStore.getState().redo();
-        else useHistoryStore.getState().undo();
-        return;
-      }
-      if (isCmd && (e.key === "y" || e.key === "Y")) {
-        e.preventDefault();
-        useHistoryStore.getState().redo();
-        return;
-      }
-      if (e.code === "Space") {
-        e.preventDefault();
-        const t = useTransportStore.getState();
-        if (t.isPlaying) t.stop();
-        else {
-          await engine.init();
-          t.play();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return installGlobalShortcuts({
+      toggleHelp: () => setShortcutHelpOpen((open) => !open),
+      closeHelp: () => setShortcutHelpOpen(false),
+    });
   }, []);
 
   const toastClass =
@@ -163,6 +141,7 @@ export function App() {
       </div>
       {toast && <div className={`${s.toast} ${toastClass}`}>{toast.message}</div>}
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
+      <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
       <Onboarding />
     </div>
   );

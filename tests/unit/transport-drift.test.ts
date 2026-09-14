@@ -81,7 +81,7 @@ describe("transport clock drift baseline", () => {
     expect(getPositionBeats()).toBeCloseTo(4.25, 8);
   });
 
-  it("stops at the loop start and remains frozen while context time advances", () => {
+  it("pauses at the current position and resumes without jumping", () => {
     useTransportStore.setState({
       loop: { enabled: true, startBeat: 4, endBeat: 8 },
     });
@@ -90,11 +90,27 @@ describe("transport clock drift baseline", () => {
     useTransportStore.getState().play();
     advanceFrame(0.25);
 
-    useTransportStore.getState().stop();
-    const stoppedBeat = getPositionBeats();
+    useTransportStore.getState().pause();
+    const pausedBeat = getPositionBeats();
     clock.advance(5);
 
-    expect(stoppedBeat).toBe(4);
-    expect(getPositionBeats()).toBe(4);
+    expect(pausedBeat).toBeCloseTo(6.5, 8);
+    expect(getPositionBeats()).toBe(pausedBeat);
+
+    useTransportStore.getState().play();
+    clock.advance(0.25);
+    expect(getPositionBeats()).toBeCloseTo(7, 8);
+  });
+
+  it("stops at the project start even when already paused", () => {
+    startTransportClock(clock);
+    seek(6);
+    useTransportStore.getState().play();
+    advanceFrame(0.25);
+    useTransportStore.getState().pause();
+
+    useTransportStore.getState().stop();
+
+    expect(getPositionBeats()).toBe(0);
   });
 });

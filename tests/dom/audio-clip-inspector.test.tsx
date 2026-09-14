@@ -43,7 +43,8 @@ describe("audio clip inspector", () => {
     });
     useUiStore.setState({
       selectedTrackId: "audio-track",
-      selectedClipId: "audio-clip",
+      selectedClipIds: new Set(["audio-clip"]),
+      selectedNoteIds: new Set(),
     });
 
     act(() => root.render(<Inspector />));

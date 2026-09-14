@@ -38,6 +38,7 @@ interface PolicyCase {
 
 const policyCases: readonly PolicyCase[] = [
   { reason: "play", generationReason: "play", shouldPanic: false },
+  { reason: "pause", generationReason: "pause", shouldPanic: true },
   { reason: "stop", generationReason: "stop", shouldPanic: true },
   { reason: "seek", generationReason: "seek", shouldPanic: true },
   { reason: "bpm", generationReason: "tempo-change", shouldPanic: true },

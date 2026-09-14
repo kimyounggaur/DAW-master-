@@ -5,10 +5,12 @@ export type MainView = "timeline" | "launcher" | "mixer";
 export type BottomTab = "device" | "pattern" | "piano" | "automation";
 export type LeftTab = "samples" | "instruments" | "effects" | "templates";
 export type SaveState = "idle" | "saving" | "saved" | "error";
+export type SelectionMode = "replace" | "add" | "toggle";
 
 export interface UiState {
   selectedTrackId: string | null;
-  selectedClipId: string | null;
+  selectedClipIds: Set<string>;
+  selectedNoteIds: Set<string>;
   zoomX: number;
   zoomY: number;
   scrollX: number;
@@ -21,7 +23,9 @@ export interface UiState {
   saveState: SaveState;
   toast: { id: number; message: string; kind: "info" | "error" | "success" } | null;
   selectTrack: (id: string | null) => void;
-  selectClip: (id: string | null) => void;
+  selectClip: (id: string | null, mode?: SelectionMode) => void;
+  selectClips: (ids: readonly string[], mode: SelectionMode) => void;
+  selectNotes: (ids: readonly string[], mode: SelectionMode) => void;
   setZoom: (x?: number, y?: number) => void;
   setScroll: (x?: number, y?: number) => void;
   setSnap: (snap: SnapValue) => void;
@@ -36,9 +40,39 @@ export interface UiState {
 
 let toastCounter = 0;
 
+function updateSelection(
+  current: ReadonlySet<string>,
+  ids: readonly string[],
+  mode: SelectionMode,
+): Set<string> {
+  const next = mode === "replace" ? new Set<string>() : new Set(current);
+  for (const id of ids) {
+    if (!id) continue;
+    if (mode === "toggle" && next.has(id)) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
+/** The last selected clip is the one shown in single-item editors. */
+export function primarySelectedClipId(
+  state: Pick<UiState, "selectedClipIds">,
+): string | null {
+  let primary: string | null = null;
+  for (const id of state.selectedClipIds) primary = id;
+  return primary;
+}
+
 export const useUiStore = create<UiState>()((set) => ({
   selectedTrackId: null,
-  selectedClipId: null,
+  selectedClipIds: new Set(),
+  selectedNoteIds: new Set(),
   zoomX: 32,
   zoomY: 64,
   scrollX: 0,
@@ -51,8 +85,37 @@ export const useUiStore = create<UiState>()((set) => ({
   saveState: "idle",
   toast: null,
 
-  selectTrack: (id) => set({ selectedTrackId: id, selectedClipId: null }),
-  selectClip: (id) => set({ selectedClipId: id }),
+  selectTrack: (id) =>
+    set({
+      selectedTrackId: id,
+      selectedClipIds: new Set(),
+      selectedNoteIds: new Set(),
+    }),
+  selectClip: (id, mode = "replace") =>
+    set((state) => {
+      const selectedClipIds = updateSelection(
+        state.selectedClipIds,
+        id === null ? [] : [id],
+        mode,
+      );
+      return setsEqual(selectedClipIds, state.selectedClipIds)
+        ? state
+        : { selectedClipIds, selectedNoteIds: new Set<string>() };
+    }),
+  selectClips: (ids, mode) =>
+    set((state) => {
+      const selectedClipIds = updateSelection(state.selectedClipIds, ids, mode);
+      return setsEqual(selectedClipIds, state.selectedClipIds)
+        ? state
+        : { selectedClipIds, selectedNoteIds: new Set<string>() };
+    }),
+  selectNotes: (ids, mode) =>
+    set((state) => {
+      const selectedNoteIds = updateSelection(state.selectedNoteIds, ids, mode);
+      return setsEqual(selectedNoteIds, state.selectedNoteIds)
+        ? state
+        : { selectedNoteIds };
+    }),
   setZoom: (x, y) =>
     set((s) => ({
       zoomX: x !== undefined ? Math.max(4, Math.min(256, x)) : s.zoomX,

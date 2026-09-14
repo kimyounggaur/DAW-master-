@@ -2,100 +2,166 @@ import type { MidiClip } from "@/model/clip";
 import type { Note } from "@/model/note";
 import type { Pitch, Scale } from "@/model/project";
 import { setupHiDPI, clear, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
+import { isPitchInScale, selectedNoteIdsInRect } from "./noteEditing";
 
 export interface PianoRollDeps {
   getClip: () => MidiClip | null;
   getKey: () => { tonic: Pitch; scale: Scale };
-  getZoomX: () => number; // px per beat
+  getZoomX: () => number;
   getPositionBeats: () => number;
   subscribePosition: (listener: (beat: number) => void) => () => void;
   getClipStartBeat: () => number;
-  getSelectedNoteIds: () => Set<string>;
+  getSelectedNoteIds: () => ReadonlySet<string>;
 }
 
 export const KEY_W = 60;
 export const NOTE_H = 12;
 export const TOP_PAD = 0;
-export const NUM_PITCHES = 96; // C0..B7
-
-const SCALE_INTERVALS: Record<Scale, number[]> = {
-  major: [0, 2, 4, 5, 7, 9, 11],
-  minor: [0, 2, 3, 5, 7, 8, 10],
-  dorian: [0, 2, 3, 5, 7, 9, 10],
-  mixolydian: [0, 2, 4, 5, 7, 9, 10],
-  phrygian: [0, 1, 3, 5, 7, 8, 10],
-  lydian: [0, 2, 4, 6, 7, 9, 11],
-  locrian: [0, 1, 3, 5, 6, 8, 10],
-};
-
-const PITCH_INDEX: Record<Pitch, number> = {
-  C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6, G: 7, "G#": 8, A: 9, "A#": 10, B: 11,
-};
+export const NUM_PITCHES = 96;
+export const VELOCITY_LANE_H = 44;
 
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
 
 export type PrHit =
   | { kind: "empty"; pitch: number; beat: number }
   | { kind: "key"; pitch: number }
-  | { kind: "note"; noteId: string; handle: "body" | "right" };
+  | { kind: "note"; noteId: string; handle: "left" | "body" | "right" }
+  | { kind: "velocity"; noteId: string }
+  | { kind: "velocity-empty"; beat: number }
+  | { kind: "outside" };
+
+export interface CanvasRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export class PianoRollCanvas {
-  private ctx: CanvasRenderingContext2D;
+  private contentCtx: CanvasRenderingContext2D;
+  private overlayCtx: CanvasRenderingContext2D;
   private cssW = 0;
   private cssH = 0;
-  private dirty = true;
+  private contentDirty = true;
+  private overlayDirty = true;
   private rafId: number | null = null;
   private unsubPosition: (() => void) | null = null;
-  scrollY = NOTE_H * 32; // start view around middle (C3 area)
+  private positionBeat: number;
+  private marquee: CanvasRect | null = null;
+  private previewPitch: number | null = null;
+  scrollX = 0;
+  scrollY = NOTE_H * 32;
 
   constructor(
-    private canvas: HTMLCanvasElement,
+    private contentCanvas: HTMLCanvasElement,
+    private overlayCanvas: HTMLCanvasElement,
     private deps: PianoRollDeps,
   ) {
-    this.ctx = canvas.getContext("2d")!;
+    this.contentCtx = contentCanvas.getContext("2d")!;
+    this.overlayCtx = overlayCanvas.getContext("2d")!;
+    this.positionBeat = deps.getPositionBeats();
     this.resize();
-    this.unsubPosition = this.deps.subscribePosition(() => this.invalidate());
-    this.loop();
+    this.unsubPosition = deps.subscribePosition((beat) => {
+      this.positionBeat = beat;
+      this.overlayDirty = true;
+      this.requestFrame();
+    });
+    this.requestFrame();
   }
 
-  resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width !== this.cssW || rect.height !== this.cssH) {
-      this.cssW = rect.width;
-      this.cssH = rect.height;
-      this.ctx = setupHiDPI(this.canvas, this.cssW, this.cssH);
-      this.dirty = true;
-    }
+  resize(): void {
+    const rect = this.contentCanvas.parentElement?.getBoundingClientRect()
+      ?? this.contentCanvas.getBoundingClientRect();
+    if (rect.width === this.cssW && rect.height === this.cssH) return;
+    this.cssW = rect.width;
+    this.cssH = rect.height;
+    this.contentCtx = setupHiDPI(this.contentCanvas, this.cssW, this.cssH);
+    this.overlayCtx = setupHiDPI(this.overlayCanvas, this.cssW, this.cssH);
+    this.clampScroll();
+    this.contentDirty = true;
+    this.overlayDirty = true;
+    this.requestFrame();
   }
 
-  invalidate() {
-    this.dirty = true;
+  invalidate(): void {
+    this.clampScroll();
+    this.contentDirty = true;
+    this.overlayDirty = true;
+    this.requestFrame();
   }
 
-  destroy() {
+  destroy(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.rafId = null;
     this.unsubPosition?.();
     this.unsubPosition = null;
   }
 
+  setMarquee(rect: CanvasRect | null): void {
+    this.marquee = rect;
+    this.overlayDirty = true;
+    this.requestFrame();
+  }
+
+  setPreviewPitch(pitch: number | null): void {
+    if (this.previewPitch === pitch) return;
+    this.previewPitch = pitch;
+    this.overlayDirty = true;
+    this.requestFrame();
+  }
+
+  getZoomX(): number {
+    return this.deps.getZoomX();
+  }
+
   hitTest(x: number, y: number): PrHit {
+    const clip = this.deps.getClip();
+    const velocityY = this.velocityLaneY();
+    if (y >= velocityY) {
+      if (x < KEY_W) return { kind: "outside" };
+      let closest: { id: string; distance: number } | null = null;
+      for (const note of clip?.notes ?? []) {
+        const distance = Math.abs(x - this.beatToX(note.startBeat));
+        if (distance <= 7 && (!closest || distance < closest.distance)) {
+          closest = { id: note.id, distance };
+        }
+      }
+      return closest
+        ? { kind: "velocity", noteId: closest.id }
+        : { kind: "velocity-empty", beat: this.xToBeat(x) };
+    }
+
     const pitchIdx = Math.floor((y + this.scrollY - TOP_PAD) / NOTE_H);
     const pitch = NUM_PITCHES - 1 - pitchIdx;
+    if (pitch < 0 || pitch >= NUM_PITCHES) return { kind: "outside" };
     if (x < KEY_W) return { kind: "key", pitch };
-    const beat = (x - KEY_W) / this.deps.getZoomX();
-    const clip = this.deps.getClip();
+    const beat = this.xToBeat(x);
     if (clip) {
-      for (const n of clip.notes) {
-        if (n.pitch !== pitch) continue;
-        if (beat >= n.startBeat && beat <= n.startBeat + n.lengthBeats) {
-          const endX = KEY_W + (n.startBeat + n.lengthBeats) * this.deps.getZoomX();
-          const handle: "body" | "right" = x > endX - 5 ? "right" : "body";
-          return { kind: "note", noteId: n.id, handle };
-        }
+      for (let index = clip.notes.length - 1; index >= 0; index -= 1) {
+        const note = clip.notes[index];
+        if (!note || note.pitch !== pitch) continue;
+        if (beat < note.startBeat || beat > note.startBeat + note.lengthBeats) continue;
+        const rect = this.noteRect(note);
+        const handle = x < rect.x + 5 ? "left" : x > rect.x + rect.width - 5 ? "right" : "body";
+        return { kind: "note", noteId: note.id, handle };
       }
     }
     return { kind: "empty", pitch, beat };
+  }
+
+  noteRect(note: Note): CanvasRect {
+    return {
+      x: this.beatToX(note.startBeat),
+      y: this.pitchToY(note.pitch),
+      width: Math.max(2, note.lengthBeats * this.deps.getZoomX()),
+      height: NOTE_H - 1,
+    };
+  }
+
+  notesInRect(rect: CanvasRect): string[] {
+    const clip = this.deps.getClip();
+    if (!clip) return [];
+    return selectedNoteIdsInRect(clip.notes, (note) => this.noteRect(note), rect);
   }
 
   pitchToY(pitch: number): number {
@@ -104,49 +170,102 @@ export class PianoRollCanvas {
   }
 
   beatToX(beat: number): number {
-    return KEY_W + beat * this.deps.getZoomX();
+    return KEY_W + beat * this.deps.getZoomX() - this.scrollX;
   }
 
-  scrollBy(dy: number) {
-    const maxScroll = NUM_PITCHES * NOTE_H - this.cssH + 20;
-    this.scrollY = Math.max(0, Math.min(maxScroll, this.scrollY + dy));
+  xToBeat(x: number): number {
+    return (x - KEY_W + this.scrollX) / this.deps.getZoomX();
+  }
+
+  scrollBy(dx: number, dy: number): void {
+    this.scrollX += dx;
+    this.scrollY += dy;
+    this.clampScroll();
     this.invalidate();
   }
 
-  scrollToPitch(pitch: number) {
+  scrollToPitch(pitch: number): void {
     const y = (NUM_PITCHES - 1 - pitch) * NOTE_H;
-    this.scrollY = Math.max(0, y - this.cssH / 2);
+    this.scrollY = y - Math.max(0, this.velocityLaneY()) / 2;
+    this.clampScroll();
     this.invalidate();
   }
 
-  private loop = () => {
-    if (this.dirty) {
-      this.render();
-      this.dirty = false;
+  private velocityLaneY(): number {
+    return Math.max(0, this.cssH - VELOCITY_LANE_H);
+  }
+
+  private clampScroll(): void {
+    const zoom = this.deps.getZoomX();
+    const beats = this.deps.getClip()?.lengthBeats ?? 0;
+    const maxScrollX = Math.max(0, beats * zoom - Math.max(0, this.cssW - KEY_W) + zoom * 2);
+    const noteViewportH = Math.max(NOTE_H, this.cssH - VELOCITY_LANE_H);
+    const maxScrollY = Math.max(0, NUM_PITCHES * NOTE_H - noteViewportH);
+    this.scrollX = Math.max(0, Math.min(maxScrollX, this.scrollX));
+    this.scrollY = Math.max(0, Math.min(maxScrollY, this.scrollY));
+  }
+
+  private requestFrame(): void {
+    if (this.rafId !== null) return;
+    this.rafId = requestAnimationFrame(this.flushFrame);
+  }
+
+  private flushFrame = (): void => {
+    this.rafId = null;
+    if (this.contentDirty) {
+      this.renderContent();
+      this.contentDirty = false;
     }
-    this.renderPlayhead();
-    this.rafId = requestAnimationFrame(this.loop);
+    if (this.overlayDirty) {
+      this.renderOverlay();
+      this.overlayDirty = false;
+    }
   };
 
-  private renderPlayhead() {
+  private renderOverlay(): void {
+    const ctx = this.overlayCtx;
+    ctx.clearRect(0, 0, this.cssW, this.cssH);
+
+    if (this.previewPitch !== null) {
+      const y = this.pitchToY(this.previewPitch);
+      ctx.fillStyle = "rgba(45, 212, 191, 0.28)";
+      ctx.fillRect(0, y, KEY_W, NOTE_H - 1);
+    }
+
     const clip = this.deps.getClip();
-    if (!clip) return;
-    const localBeat = this.deps.getPositionBeats() - this.deps.getClipStartBeat();
-    if (localBeat < 0 || localBeat > clip.lengthBeats) return;
-    const x = this.beatToX(localBeat);
-    this.ctx.save();
-    this.ctx.beginPath();
-    this.ctx.rect(KEY_W, 0, this.cssW - KEY_W, this.cssH);
-    this.ctx.clip();
-    this.ctx.strokeStyle = readCssVar("--accent", "#ff8c3a");
-    this.ctx.lineWidth = 1.2;
-    strokeLineV(this.ctx, x, 0, this.cssH);
-    this.ctx.restore();
+    if (clip) {
+      const localBeat = this.positionBeat - this.deps.getClipStartBeat();
+      if (localBeat >= 0 && localBeat <= clip.lengthBeats) {
+        const x = this.beatToX(localBeat);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(KEY_W, 0, Math.max(0, this.cssW - KEY_W), this.cssH);
+        ctx.clip();
+        ctx.strokeStyle = readCssVar("--accent", "#ff8c3a");
+        ctx.lineWidth = 1.2;
+        strokeLineV(ctx, x, 0, this.cssH);
+        ctx.restore();
+      }
+    }
+
+    if (this.marquee) {
+      ctx.fillStyle = "rgba(45, 212, 191, 0.12)";
+      ctx.strokeStyle = readCssVar("--accent-2", "#2dd4bf");
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(this.marquee.x, this.marquee.y, this.marquee.width, this.marquee.height);
+      ctx.strokeRect(
+        this.marquee.x + 0.5,
+        this.marquee.y + 0.5,
+        Math.max(0, this.marquee.width - 1),
+        Math.max(0, this.marquee.height - 1),
+      );
+      ctx.setLineDash([]);
+    }
   }
 
-  render() {
-    if (this.cssW === 0) return;
-    const ctx = this.ctx;
+  private renderContent(): void {
+    if (this.cssW === 0 || this.cssH === 0) return;
+    const ctx = this.contentCtx;
     const clip = this.deps.getClip();
     const key = this.deps.getKey();
     const selected = this.deps.getSelectedNoteIds();
@@ -157,34 +276,29 @@ export class PianoRollCanvas {
     const border = readCssVar("--border", "#2a2e38");
     const accent = readCssVar("--accent", "#ff8c3a");
     const accent2 = readCssVar("--accent-2", "#2dd4bf");
+    const danger = readCssVar("--danger", "#ef4444");
+    const velocityY = this.velocityLaneY();
 
     clear(ctx, this.cssW, this.cssH, bg0);
 
-    const scaleSet = new Set(
-      SCALE_INTERVALS[key.scale].map((iv) => (iv + PITCH_INDEX[key.tonic]) % 12),
-    );
-
-    // rows
-    for (let p = 0; p < NUM_PITCHES; p++) {
-      const y = TOP_PAD + (NUM_PITCHES - 1 - p) * NOTE_H - this.scrollY;
-      if (y > this.cssH || y + NOTE_H < 0) continue;
-      const pitchMod = p % 12;
+    for (let pitch = 0; pitch < NUM_PITCHES; pitch += 1) {
+      const y = this.pitchToY(pitch);
+      if (y > velocityY || y + NOTE_H < 0) continue;
+      const pitchMod = pitch % 12;
       const isBlack = BLACK_KEYS.has(pitchMod);
-      const inScale = scaleSet.has(pitchMod);
+      const inScale = isPitchInScale(pitch, key);
       ctx.fillStyle = isBlack ? bg1 : bg0;
       if (inScale) ctx.fillStyle = isBlack ? bg2 : "#14171d";
       ctx.fillRect(KEY_W, y, this.cssW - KEY_W, NOTE_H);
       ctx.strokeStyle = border;
       strokeLineH(ctx, y + NOTE_H - 0.5, KEY_W, this.cssW);
 
-      // key column
       ctx.fillStyle = isBlack ? "#0a0a0d" : "#dcdee5";
       ctx.fillRect(0, y, KEY_W, NOTE_H);
       ctx.strokeStyle = "#2a2a2e";
       strokeLineH(ctx, y + NOTE_H - 0.5, 0, KEY_W);
-      // C label
       if (pitchMod === 0) {
-        const octave = Math.floor(p / 12) - 1;
+        const octave = Math.floor(pitch / 12) - 1;
         ctx.fillStyle = isBlack ? "#dcdee5" : "#0a0a0d";
         ctx.font = "10px Inter, system-ui";
         ctx.textBaseline = "middle";
@@ -192,67 +306,81 @@ export class PianoRollCanvas {
       }
     }
 
-    // grid - bar lines
     if (clip) {
-      const beats = clip.lengthBeats;
-      for (let b = 0; b <= beats; b++) {
-        const x = this.beatToX(b);
-        if (x > this.cssW) break;
-        const isBar = b % 4 === 0;
-        ctx.strokeStyle = isBar ? border : "rgba(255,255,255,0.04)";
-        strokeLineV(ctx, x, 0, this.cssH);
+      const zoom = this.deps.getZoomX();
+      const firstBeat = Math.max(0, Math.floor(this.scrollX / zoom));
+      const lastBeat = Math.min(
+        Math.ceil(clip.lengthBeats),
+        Math.ceil((this.scrollX + this.cssW - KEY_W) / zoom),
+      );
+      for (let beat = firstBeat; beat <= lastBeat; beat += 1) {
+        const x = this.beatToX(beat);
+        ctx.strokeStyle = beat % 4 === 0 ? border : "rgba(255,255,255,0.04)";
+        strokeLineV(ctx, x, 0, velocityY);
       }
-    }
 
-    // notes
-    if (clip) {
       for (const note of clip.notes) {
-        drawNote(ctx, note, this, accent, accent2, selected.has(note.id));
+        const rect = this.noteRect(note);
+        if (rect.x + rect.width < KEY_W || rect.x > this.cssW || rect.y + rect.height < 0 || rect.y > velocityY) {
+          continue;
+        }
+        drawNote(
+          ctx,
+          rect,
+          accent,
+          accent2,
+          danger,
+          selected.has(note.id),
+          isPitchInScale(note.pitch, key),
+        );
       }
     }
 
-    // keys-area dividing line
     ctx.strokeStyle = border;
     strokeLineV(ctx, KEY_W, 0, this.cssH);
 
-    // velocity lane (bottom 40px)
-    const laneH = 40;
-    if (this.cssH > laneH + 20 && clip) {
-      const laneY = this.cssH - laneH;
+    if (clip && this.cssH > VELOCITY_LANE_H + NOTE_H) {
       ctx.fillStyle = "rgba(0,0,0,0.4)";
-      ctx.fillRect(KEY_W, laneY, this.cssW - KEY_W, laneH);
+      ctx.fillRect(KEY_W, velocityY, this.cssW - KEY_W, VELOCITY_LANE_H);
       ctx.strokeStyle = border;
-      strokeLineH(ctx, laneY, KEY_W, this.cssW);
+      strokeLineH(ctx, velocityY, KEY_W, this.cssW);
       ctx.fillStyle = fg1;
       ctx.font = "9px Inter, system-ui";
-      ctx.fillText("Velocity", KEY_W + 4, laneY + 8);
+      ctx.fillText("Velocity", KEY_W + 4, velocityY + 9);
 
-      ctx.fillStyle = accent2;
       for (const note of clip.notes) {
-        const nx = this.beatToX(note.startBeat);
-        const h = (note.velocity) * (laneH - 4);
-        ctx.fillRect(nx, laneY + (laneH - h), 2, h);
+        const x = this.beatToX(note.startBeat);
+        if (x < KEY_W - 3 || x > this.cssW + 3) continue;
+        const height = Math.max(2, note.velocity * (VELOCITY_LANE_H - 6));
+        ctx.fillStyle = selected.has(note.id) ? accent : accent2;
+        ctx.fillRect(x - 2, velocityY + VELOCITY_LANE_H - height, 5, height);
       }
     }
-
-    this.renderPlayhead();
   }
 }
 
 function drawNote(
   ctx: CanvasRenderingContext2D,
-  note: Note,
-  pr: PianoRollCanvas,
+  rect: CanvasRect,
   baseColor: string,
-  selColor: string,
+  selectedColor: string,
+  warningColor: string,
   selected: boolean,
-) {
-  const x = pr.beatToX(note.startBeat);
-  const y = pr.pitchToY(note.pitch);
-  const w = Math.max(2, note.lengthBeats * (pr as unknown as { deps: PianoRollDeps }).deps.getZoomX());
-  const h = NOTE_H - 1;
-  ctx.fillStyle = selected ? selColor : baseColor;
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = selected ? "#fff" : "rgba(0,0,0,0.4)";
-  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  inScale: boolean,
+): void {
+  ctx.fillStyle = selected ? selectedColor : baseColor;
+  ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+  ctx.strokeStyle = !inScale ? warningColor : selected ? "#fff" : "rgba(0,0,0,0.4)";
+  ctx.lineWidth = !inScale ? 1.5 : 1;
+  ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(0, rect.width - 1), Math.max(0, rect.height - 1));
+  ctx.lineWidth = 1;
+  if (!inScale && rect.width >= 6) {
+    ctx.fillStyle = warningColor;
+    ctx.beginPath();
+    ctx.moveTo(rect.x, rect.y);
+    ctx.lineTo(rect.x + 6, rect.y);
+    ctx.lineTo(rect.x, rect.y + 6);
+    ctx.closePath();
+    ctx.fill();
+  }
 }

@@ -5,7 +5,7 @@ import { useTransportStore } from "@/state/transportStore";
 import { useUiStore, type SaveState } from "@/state/uiStore";
 import { beatsToBarPos } from "@/model/time";
 import { engine } from "@/audio/engine";
-import { subscribePosition } from "@/audio/positionBus";
+import { getPositionBeats, seek, subscribePosition } from "@/audio/positionBus";
 import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import s from "./TopBar.module.css";
 
@@ -26,6 +26,7 @@ export function TopBar() {
   const loopOn = useTransportStore((st) => st.loop.enabled);
   const metroOn = useTransportStore((st) => st.metronomeOn);
   const play = useTransportStore((st) => st.play);
+  const pause = useTransportStore((st) => st.pause);
   const stop = useTransportStore((st) => st.stop);
   const toggleRecord = useTransportStore((st) => st.toggleRecord);
   const toggleLoop = useTransportStore((st) => st.toggleLoop);
@@ -48,15 +49,23 @@ export function TopBar() {
   );
 
   const onTogglePlay = async () => {
+    if (isPlaying) {
+      pause();
+      return;
+    }
     await engine.init();
-    if (isPlaying) stop();
-    else play();
+    play();
   };
 
   const onRecord = async () => {
     await engine.init();
     toggleRecord();
     if (!isPlaying) play();
+  };
+
+  const onStop = () => {
+    stop();
+    if (getPositionBeats() !== 0) seek(0);
   };
 
   return (
@@ -74,8 +83,8 @@ export function TopBar() {
       <div className={s.center}>
         <button
           className={s.btn}
-          onClick={stop}
-          title="정지 (Space로 재생/정지)"
+          onClick={onStop}
+          title="정지하고 처음으로"
           aria-label="정지"
         >
           <Square size={14} />
@@ -83,8 +92,8 @@ export function TopBar() {
         <button
           className={`${s.btn} ${isPlaying ? s.active : ""}`}
           onClick={onTogglePlay}
-          title="재생/일시정지"
-          aria-label="재생"
+          title="재생/일시정지 (Space)"
+          aria-label={isPlaying ? "일시정지" : "재생"}
         >
           {isPlaying ? <Pause size={14} /> : <Play size={14} />}
         </button>

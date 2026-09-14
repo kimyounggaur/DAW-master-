@@ -1,7 +1,7 @@
 import type { Project } from "@/model/project";
 import type { Clip } from "@/model/clip";
 import type { Track } from "@/model/track";
-import { setupHiDPI, clear, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
+import { setupHiDPI, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
 import { buildLayout, HEADER_W, RULER_H, beatToX, xToBeat, getTrackAtY } from "./timelineGeom";
 import { beatsToBarPos } from "@/model/time";
 import { getPeaksSync, onPeaksReady, preloadPeaks } from "@/storage/peakCache";
@@ -15,8 +15,7 @@ export interface TimelineDeps {
   getScrollY: () => number;
   getPositionBeats: () => number;
   subscribePosition: (listener: (beat: number) => void) => () => void;
-  getSelectedClipId: () => string | null;
-  getSelectedTrackId: () => string | null;
+  getSelectedClipIds: () => ReadonlySet<string>;
   getLoop: () => { enabled: boolean; startBeat: number; endBeat: number };
 }
 
@@ -26,12 +25,31 @@ export interface TimelineCanvasLayers {
   readonly overlay: HTMLCanvasElement;
 }
 
-export interface TimelineDragOverlay {
+export interface TimelineGhostOverlay {
   readonly trackId: string;
   readonly startBeat: number;
   readonly lengthBeats: number;
   readonly color?: string;
+  readonly invalid?: boolean;
+}
+
+export interface TimelineMarqueeOverlay {
+  readonly startX: number;
+  readonly startY: number;
+  readonly endX: number;
+  readonly endY: number;
+}
+
+export interface TimelineDragOverlay {
+  readonly ghosts?: readonly TimelineGhostOverlay[];
+  readonly dimmedClipIds?: readonly string[];
   readonly snapBeat?: number;
+  readonly marquee?: TimelineMarqueeOverlay;
+}
+
+export interface TimelineDropOverlay extends TimelineGhostOverlay {
+  readonly label?: string;
+  readonly fullTrack?: boolean;
 }
 
 export type HitResult =
@@ -50,6 +68,8 @@ export class TimelineCanvas {
   private cssH = 0;
   private positionBeat: number;
   private dragOverlay: TimelineDragOverlay | null = null;
+  private dropOverlay: TimelineDropOverlay | null = null;
+  private dimmedClipIds = new Set<string>();
   private rafId: number | null = null;
   private unsubPeaks: (() => void) | null = null;
   private unsubPosition: (() => void) | null = null;
@@ -104,7 +124,22 @@ export class TimelineCanvas {
   }
 
   setDragOverlay(overlay: TimelineDragOverlay | null): void {
+    const nextDimmed = new Set(overlay?.dimmedClipIds ?? []);
+    if (!setsEqual(this.dimmedClipIds, nextDimmed)) {
+      this.dimmedClipIds = nextDimmed;
+      this.invalidateContent();
+    }
     this.dragOverlay = overlay;
+  }
+
+  setDropOverlay(overlay: TimelineDropOverlay | null): void {
+    this.dropOverlay = overlay;
+  }
+
+  getTrackAtViewportY(y: number): Track | null {
+    if (y < RULER_H || y > this.cssH) return null;
+    const project = this.deps.getProject();
+    return getTrackAtY(buildLayout(project), project, y + this.deps.getScrollY());
   }
 
   destroy(): void {
@@ -116,7 +151,7 @@ export class TimelineCanvas {
     this.unsubPosition = null;
   }
 
-  hitTest(x: number, y: number): HitResult {
+  hitTest(x: number, y: number, handleRadius = 5): HitResult {
     const project = this.deps.getProject();
     const layout = buildLayout(project);
     const contentY = y + this.deps.getScrollY();
@@ -146,7 +181,7 @@ export class TimelineCanvas {
           this.deps.getScrollX(),
         );
         const handle: "body" | "right" | "left" =
-          x < clipStartX + 5 ? "left" : x > clipEndX - 5 ? "right" : "body";
+          x < clipStartX + handleRadius ? "left" : x > clipEndX - handleRadius ? "right" : "body";
         return { kind: "clip", clipId, handle };
       }
     }
@@ -176,17 +211,14 @@ export class TimelineCanvas {
     const scrollY = this.deps.getScrollY();
     const timeSig = project.meta.timeSig;
     const bg0 = readCssVar("--bg-0", "#0e0f12");
-    const bg1 = readCssVar("--bg-1", "#14161b");
     const bg2 = readCssVar("--bg-2", "#1c1f26");
     const fg1 = readCssVar("--fg-1", "#a8aebb");
     const fg2 = readCssVar("--fg-2", "#6b7280");
     const border = readCssVar("--border", "#2a2e38");
 
-    clear(ctx, this.cssW, this.cssH, bg0);
+    ctx.clearRect(0, 0, this.cssW, this.cssH);
     ctx.fillStyle = bg2;
     ctx.fillRect(HEADER_W, 0, this.cssW - HEADER_W, RULER_H);
-    ctx.fillStyle = bg1;
-    ctx.fillRect(0, 0, HEADER_W, this.cssH);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, RULER_H, this.cssW, this.cssH - RULER_H);
@@ -195,12 +227,10 @@ export class TimelineCanvas {
     for (const track of project.tracks) {
       const top = layout.trackTops.get(track.id) ?? 0;
       if (!isTrackVisible(top, track.height, scrollY, this.cssH)) continue;
-      ctx.fillStyle = bg1;
-      ctx.fillRect(0, top, HEADER_W, track.height);
       ctx.fillStyle = bg0;
       ctx.fillRect(HEADER_W, top, this.cssW - HEADER_W, track.height);
       ctx.strokeStyle = border;
-      strokeLineH(ctx, top + track.height - 0.5, 0, this.cssW);
+      strokeLineH(ctx, top + track.height - 0.5, HEADER_W, this.cssW);
       drawGridForTrack(ctx, top, track.height, zoomX, scrollX, this.cssW, timeSig, bg2, border);
     }
     ctx.restore();
@@ -218,10 +248,7 @@ export class TimelineCanvas {
     const zoomX = this.deps.getZoomX();
     const scrollX = this.deps.getScrollX();
     const scrollY = this.deps.getScrollY();
-    const selectedClipId = this.deps.getSelectedClipId();
-    const selectedTrackId = this.deps.getSelectedTrackId();
-    const bg2 = readCssVar("--bg-2", "#1c1f26");
-    const fg1 = readCssVar("--fg-1", "#a8aebb");
+    const selectedClipIds = this.deps.getSelectedClipIds();
     const accent2 = readCssVar("--accent-2", "#2dd4bf");
 
     ctx.clearRect(0, 0, this.cssW, this.cssH);
@@ -233,11 +260,6 @@ export class TimelineCanvas {
     for (const track of project.tracks) {
       const top = layout.trackTops.get(track.id) ?? 0;
       if (!isTrackVisible(top, track.height, scrollY, this.cssH)) continue;
-      if (track.id === selectedTrackId) {
-        ctx.fillStyle = bg2;
-        ctx.fillRect(0, top, HEADER_W, track.height);
-      }
-      drawTrackHeaderContent(ctx, track, top, fg1, accent2);
       for (const clipId of track.timelineClips) {
         const clip = project.clips[clipId];
         if (!clip) continue;
@@ -249,9 +271,10 @@ export class TimelineCanvas {
           zoomX,
           scrollX,
           this.cssW,
-          clip.id === selectedClipId,
+          selectedClipIds.has(clip.id),
           accent2,
           project.meta.bpm,
+          this.dimmedClipIds.has(clip.id),
         );
       }
     }
@@ -276,6 +299,7 @@ export class TimelineCanvas {
         ctx.fillRect(left, 0, right - left, RULER_H);
       }
     }
+    this.renderDropOverlay(ctx, zoomX, scrollX);
     this.renderDragOverlay(ctx, zoomX, scrollX);
 
     const x = beatToX(this.positionBeat, zoomX, scrollX);
@@ -290,28 +314,24 @@ export class TimelineCanvas {
     ctx.restore();
   }
 
-  private renderDragOverlay(
-    ctx: CanvasRenderingContext2D,
-    zoomX: number,
-    scrollX: number,
-  ): void {
+  private renderDragOverlay(ctx: CanvasRenderingContext2D, zoomX: number, scrollX: number): void {
     const overlay = this.dragOverlay;
     if (!overlay) return;
-    const project = this.deps.getProject();
-    const track = project.tracks.find((candidate) => candidate.id === overlay.trackId);
-    if (!track) return;
-    const layout = buildLayout(project);
-    const top = (layout.trackTops.get(track.id) ?? RULER_H) - this.deps.getScrollY();
-    const x0 = beatToX(overlay.startBeat, zoomX, scrollX);
-    const x1 = beatToX(overlay.startBeat + overlay.lengthBeats, zoomX, scrollX);
-    const left = Math.max(HEADER_W, x0);
-    const right = Math.min(this.cssW, x1);
-    if (right > left) {
-      ctx.fillStyle = overlay.color ?? "rgba(45, 212, 191, 0.2)";
+    for (const ghost of overlay.ghosts ?? []) {
+      this.renderGhost(ctx, ghost, zoomX, scrollX);
+    }
+    if (overlay.marquee) {
+      const { startX, startY, endX, endY } = overlay.marquee;
+      const left = Math.max(HEADER_W, Math.min(startX, endX));
+      const top = Math.max(RULER_H, Math.min(startY, endY));
+      const width = Math.max(0, Math.max(startX, endX) - left);
+      const height = Math.max(0, Math.max(startY, endY) - top);
+      ctx.fillStyle = "rgba(45, 212, 191, 0.12)";
       ctx.strokeStyle = readCssVar("--accent-2", "#2dd4bf");
-      ctx.lineWidth = 1;
-      ctx.fillRect(left, top + 4, right - left, track.height - 8);
-      ctx.strokeRect(left + 0.5, top + 4.5, right - left - 1, track.height - 9);
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(left, top, width, height);
+      ctx.strokeRect(left + 0.5, top + 0.5, Math.max(0, width - 1), Math.max(0, height - 1));
+      ctx.setLineDash([]);
     }
     if (overlay.snapBeat !== undefined) {
       const snapX = beatToX(overlay.snapBeat, zoomX, scrollX);
@@ -321,6 +341,49 @@ export class TimelineCanvas {
       }
     }
   }
+
+  private renderDropOverlay(ctx: CanvasRenderingContext2D, zoomX: number, scrollX: number): void {
+    const overlay = this.dropOverlay;
+    if (!overlay) return;
+    this.renderGhost(ctx, overlay, zoomX, scrollX, overlay.fullTrack ?? false);
+  }
+
+  private renderGhost(
+    ctx: CanvasRenderingContext2D,
+    overlay: TimelineGhostOverlay,
+    zoomX: number,
+    scrollX: number,
+    fullTrack = false,
+  ): void {
+    const project = this.deps.getProject();
+    const track = project.tracks.find((candidate) => candidate.id === overlay.trackId);
+    if (!track) return;
+    const layout = buildLayout(project);
+    const top = (layout.trackTops.get(track.id) ?? RULER_H) - this.deps.getScrollY();
+    const x0 = fullTrack ? HEADER_W : beatToX(overlay.startBeat, zoomX, scrollX);
+    const x1 = fullTrack
+      ? this.cssW
+      : beatToX(overlay.startBeat + overlay.lengthBeats, zoomX, scrollX);
+    const left = Math.max(HEADER_W, x0);
+    const right = Math.min(this.cssW, x1);
+    if (right > left) {
+      ctx.fillStyle = overlay.invalid
+        ? "rgba(239, 68, 68, 0.18)"
+        : (overlay.color ?? "rgba(45, 212, 191, 0.2)");
+      ctx.strokeStyle = overlay.invalid
+        ? readCssVar("--danger", "#ef4444")
+        : readCssVar("--accent-2", "#2dd4bf");
+      ctx.lineWidth = 1;
+      ctx.fillRect(left, top + 4, right - left, track.height - 8);
+      ctx.strokeRect(left + 0.5, top + 4.5, right - left - 1, track.height - 9);
+    }
+  }
+}
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
 }
 
 function get2dContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -392,30 +455,6 @@ function drawRulerTicks(
   }
 }
 
-function drawTrackHeaderContent(
-  ctx: CanvasRenderingContext2D,
-  track: Track,
-  top: number,
-  textColor: string,
-  soloColor: string,
-): void {
-  ctx.fillStyle = track.color;
-  ctx.fillRect(0, top, 3, track.height);
-  ctx.fillStyle = textColor;
-  ctx.font = "12px Inter, system-ui";
-  ctx.textBaseline = "middle";
-  ctx.fillText(track.name, 10, top + track.height / 2);
-  const indicatorY = top + track.height / 2;
-  if (track.mixer.muted) {
-    ctx.fillStyle = readCssVar("--danger", "#ef4444");
-    ctx.fillText("M", HEADER_W - 50, indicatorY);
-  }
-  if (track.mixer.soloed) {
-    ctx.fillStyle = soloColor;
-    ctx.fillText("S", HEADER_W - 30, indicatorY);
-  }
-}
-
 function drawClip(
   ctx: CanvasRenderingContext2D,
   clip: Clip,
@@ -427,6 +466,7 @@ function drawClip(
   selected: boolean,
   selectionColor: string,
   bpm: number,
+  dimmed: boolean,
 ): void {
   const x0 = beatToX(clip.startBeat, zoomX, scrollX);
   const x1 = beatToX(clip.startBeat + clip.lengthBeats, zoomX, scrollX);
@@ -440,6 +480,7 @@ function drawClip(
   if (visibleWidth <= 0 || height <= 0) return;
 
   ctx.save();
+  if (dimmed) ctx.globalAlpha = 0.35;
   ctx.beginPath();
   ctx.rect(visibleLeft, y, visibleWidth, height);
   ctx.clip();
