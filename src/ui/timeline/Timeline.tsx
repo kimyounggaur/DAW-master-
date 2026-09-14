@@ -6,11 +6,13 @@ import { TimelineCanvas } from "./TimelineCanvas";
 import { HEADER_W } from "./timelineGeom";
 import { attachClipDragHandler } from "./ClipDragHandler";
 import { TrackHeaders } from "./TrackHeaders";
-import { putSample, getDecodedSample } from "@/storage/opfs";
+import { putSample, getDecodedSample, getSampleMeta } from "@/storage/opfs";
 import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
 import { secondsToBeats } from "@/model/time";
 import s from "./Timeline.module.css";
+
+const SAMPLE_TRANSFER_TYPE = "application/x-flowdaw-sample";
 
 export function Timeline() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -125,8 +127,18 @@ export function Timeline() {
   };
 
   const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    const transferTypes = Array.from(e.dataTransfer.types);
+    const hasFiles = transferTypes.includes("Files");
+    const hasInternalSample = transferTypes.includes(SAMPLE_TRANSFER_TYPE);
+    if (!hasFiles && !hasInternalSample) return;
+
     e.preventDefault();
-    if (!e.dataTransfer.files.length) return;
+    const files = hasFiles ? Array.from(e.dataTransfer.files) : [];
+    const internalSampleId = hasInternalSample
+      ? e.dataTransfer.getData(SAMPLE_TRANSFER_TYPE).trim()
+      : "";
+    if (!files.length && !internalSampleId) return;
+
     await engine.init();
     const project = useProjectStore.getState().project;
     const ui = useUiStore.getState();
@@ -135,7 +147,7 @@ export function Timeline() {
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const beatRaw = Math.max(0, (x - 200 + ui.scrollX) / ui.zoomX);
+    const beatRaw = Math.max(0, (x - HEADER_W + ui.scrollX) / ui.zoomX);
     const beat = Math.round(beatRaw / 0.25) * 0.25;
 
     let dropTrackId: string | null = null;
@@ -159,7 +171,27 @@ export function Timeline() {
       audioTrackId = useProjectStore.getState().addTrack("audio");
     }
 
-    for (const file of Array.from(e.dataTransfer.files)) {
+    if (internalSampleId) {
+      const meta = getSampleMeta(internalSampleId);
+      const originalName = meta?.name || `Sample ${internalSampleId.slice(0, 8)}`;
+      try {
+        const buf = await getDecodedSample(internalSampleId);
+        if (!buf) throw new Error("Sample not found");
+        const lengthBeats = secondsToBeats(buf.duration, project.meta.bpm);
+        const clipId = useProjectStore.getState().addClip(audioTrackId, "audio", beat, lengthBeats, {
+          name: originalName.replace(/\.[^/.]+$/, ""),
+          sampleId: internalSampleId,
+        });
+        void preloadPeaks(internalSampleId);
+        useUiStore.getState().selectClip(clipId);
+        useUiStore.getState().showToast(`샘플 추가 완료: ${originalName}`, "success");
+      } catch {
+        useUiStore.getState().showToast(`샘플 추가 실패: ${originalName}`, "error");
+      }
+      return;
+    }
+
+    for (const file of files) {
       try {
         const sampleId = await putSample(file, file.name);
         const buf = await getDecodedSample(sampleId);
@@ -179,7 +211,11 @@ export function Timeline() {
   };
 
   const onDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+    const transferTypes = Array.from(e.dataTransfer.types);
+    if (transferTypes.includes("Files") || transferTypes.includes(SAMPLE_TRANSFER_TYPE)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    }
   };
 
   return (
