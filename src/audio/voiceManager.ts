@@ -4,6 +4,7 @@ export const DEFAULT_VOICE_FADE_MS = 12;
 export interface VoiceOwner {
   readonly kind: string;
   readonly trackId?: string;
+  readonly clipId?: string;
   readonly id?: string;
 }
 
@@ -161,6 +162,14 @@ export class VoiceManager {
     );
   }
 
+  /** Fade only voices produced by one project clip, across all occurrences. */
+  panicClip(clipId: string, fadeMs?: number): number {
+    return this.fadeMatching(
+      (voice) => voice.owner.clipId === clipId,
+      fadeMs,
+    );
+  }
+
   /** Fade only voices for a track that start at or after a lookahead boundary. */
   panicTrackFrom(
     trackId: string,
@@ -276,6 +285,10 @@ export function panic(fadeMs?: number): number {
 
 export function panicTrack(trackId: string, fadeMs?: number): number {
   return voiceManager.panicTrack(trackId, fadeMs);
+}
+
+export function panicClip(clipId: string, fadeMs?: number): number {
+  return voiceManager.panicClip(clipId, fadeMs);
 }
 
 export function panicTrackFrom(

@@ -363,6 +363,7 @@ export class FakeAudioContext {
   readonly nodeCreations: FakeNodeCreation[] = [];
   readonly connectionCalls: FakeConnectionCall[] = [];
   readonly disconnectCalls: FakeDisconnectCall[] = [];
+  readonly gains: FakeGainNode[] = [];
   readonly bufferSources: FakeAudioBufferSourceNode[] = [];
   readonly oscillators: FakeOscillatorNode[] = [];
   readonly destination: AudioDestinationNode;
@@ -389,7 +390,9 @@ export class FakeAudioContext {
   }
 
   createGain(): GainNode {
-    return new FakeGainNode(this).asGainNode();
+    const node = new FakeGainNode(this);
+    this.gains.push(node);
+    return node.asGainNode();
   }
 
   createOscillator(): OscillatorNode {

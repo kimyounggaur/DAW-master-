@@ -19,6 +19,7 @@ interface NavStorage {
 }
 
 async function rootDir(): Promise<FileSystemDirectoryHandle | null> {
+  if (typeof navigator === "undefined" || !navigator.storage) return null;
   const ns = navigator.storage as unknown as NavStorage;
   if (!ns.getDirectory) return null;
   return await ns.getDirectory();
@@ -39,6 +40,8 @@ export async function sha256(blob: Blob): Promise<string> {
 }
 
 const decodedCache = new Map<string, AudioBuffer>();
+const decodedInflight = new Map<string, Promise<AudioBuffer | null>>();
+const decodedRequestTokens = new Map<string, symbol>();
 const metaCache = new Map<string, { name: string; size: number; duration: number; type: string }>();
 
 export interface SampleMeta {
@@ -67,7 +70,7 @@ export async function putSample(file: Blob, originalName: string): Promise<strin
   // decode for meta
   if (!engine.ctx) await engine.init();
   const buf = await engine.ctx!.decodeAudioData(await file.arrayBuffer());
-  decodedCache.set(id, buf);
+  primeDecodedSampleCache(id, buf);
   const meta = {
     name: originalName,
     size: file.size,
@@ -95,15 +98,73 @@ export async function getSample(id: string): Promise<Blob | null> {
   }
 }
 
-export async function getDecodedSample(id: string): Promise<AudioBuffer | null> {
+/**
+ * Read a decoded sample without entering the asynchronous storage path.
+ * Scheduling code uses this at the lookahead boundary so a cache miss cannot
+ * make an event late while OPFS or decodeAudioData is pending.
+ */
+export function getDecodedSampleSync(id: string): AudioBuffer | null {
   if (!id) return null;
-  if (decodedCache.has(id)) return decodedCache.get(id)!;
-  const blob = await getSample(id);
-  if (!blob) return null;
-  if (!engine.ctx) await engine.init();
-  const buf = await engine.ctx!.decodeAudioData(await blob.arrayBuffer());
-  decodedCache.set(id, buf);
-  return buf;
+  return decodedCache.get(id) ?? null;
+}
+
+/**
+ * Populate the shared decoded cache from imports, recordings, or focused
+ * tests. Keeping this as a typed API avoids exposing the mutable Map itself.
+ */
+export function primeDecodedSampleCache(id: string, buffer: AudioBuffer): void {
+  if (!id) return;
+  decodedInflight.delete(id);
+  decodedRequestTokens.delete(id);
+  decodedCache.set(id, buffer);
+}
+
+/** Clear decoded data while leaving persisted samples and metadata intact. */
+export function clearDecodedSampleCache(): void {
+  decodedInflight.clear();
+  decodedRequestTokens.clear();
+  decodedCache.clear();
+}
+
+/**
+ * Warm or retrieve a decoded sample. Concurrent callers share the exact same
+ * Promise, so prefetch and waveform work never duplicate OPFS reads/decodes.
+ */
+export function getDecodedSample(id: string): Promise<AudioBuffer | null> {
+  if (!id) return Promise.resolve(null);
+
+  const cached = getDecodedSampleSync(id);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = decodedInflight.get(id);
+  if (pending) return pending;
+
+  const requestToken = Symbol(id);
+  const request = (async () => {
+    const blob = await getSample(id);
+    if (!blob) return null;
+    if (!engine.ctx) await engine.init();
+    const context = engine.ctx;
+    if (!context) return null;
+    const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+
+    // A cache reset/prime invalidates this request. Its original caller may
+    // still use the result, but stale asynchronous work must not repopulate the
+    // shared cache after that boundary.
+    if (decodedRequestTokens.get(id) === requestToken) {
+      decodedCache.set(id, buffer);
+    }
+    return buffer;
+  })().finally(() => {
+    if (decodedRequestTokens.get(id) === requestToken) {
+      decodedInflight.delete(id);
+      decodedRequestTokens.delete(id);
+    }
+  });
+
+  decodedRequestTokens.set(id, requestToken);
+  decodedInflight.set(id, request);
+  return request;
 }
 
 export async function listSamples(): Promise<SampleMeta[]> {

@@ -15,6 +15,7 @@ export interface ScheduleIdentity {
   readonly owner: string;
   readonly event: ScheduleEventId;
   readonly track?: string;
+  readonly clipId?: string;
 }
 
 export interface ScheduleToken {
@@ -44,6 +45,7 @@ interface ScheduleEntry {
   readonly scheduledAt: number;
   readonly pendingSince: number;
   readonly track: string | null;
+  readonly clipId: string | null;
   pending: boolean;
   retainUntil: number;
 }
@@ -149,6 +151,7 @@ export class ScheduleDedupe {
       scheduledAt,
       pendingSince: scheduledAt,
       track: identity.track ?? null,
+      clipId: identity.clipId ?? null,
       pending: options.pending ?? false,
       retainUntil: Math.max(scheduledAt, retainUntil),
     });
@@ -226,6 +229,17 @@ export class ScheduleDedupe {
     let removed = 0;
     for (const [key, entry] of this.entries) {
       if (entry.track !== track) continue;
+      this.entries.delete(key);
+      removed += 1;
+    }
+    return removed;
+  }
+
+  /** Remove every occurrence/reservation owned by one project clip. */
+  clearClip(clipId: string): number {
+    let removed = 0;
+    for (const [key, entry] of this.entries) {
+      if (entry.clipId !== clipId) continue;
       this.entries.delete(key);
       removed += 1;
     }

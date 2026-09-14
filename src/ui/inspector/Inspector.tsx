@@ -1,6 +1,27 @@
 import s from "@/ui/layout/RightInspector.module.css";
+import type { AudioClip, Clip } from "@/model/clip";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
+
+const AUDIO_GAIN_DB_MIN = -60;
+const AUDIO_GAIN_DB_MAX = 12;
+const AUDIO_OFFSET_BEATS_MAX = 4096;
+const AUDIO_PITCH_SEMITONES_MIN = -24;
+const AUDIO_PITCH_SEMITONES_MAX = 24;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function updateBoundedNumber(
+  value: number,
+  min: number,
+  max: number,
+  update: (value: number) => void,
+): void {
+  if (!Number.isFinite(value)) return;
+  update(clamp(value, min, max));
+}
 
 export function Inspector() {
   const selectedTrackId = useUiStore((st) => st.selectedTrackId);
@@ -114,16 +135,19 @@ function ClipInspector({ clipId }: { clipId: string }) {
 
   if (!clip) return <div className={s.placeholder}>클립을 찾지 못했습니다</div>;
 
+  const update = (patch: Partial<Clip>) => updateClip(clip.id, patch);
+
   return (
     <>
       <div className={s.section}>클립 ({clip.type})</div>
       <div className={s.row}>
-        <label>이름</label>
-        <input value={clip.name} onChange={(e) => updateClip(clip.id, { name: e.target.value })} />
+        <label htmlFor="clip-name">이름</label>
+        <input id="clip-name" value={clip.name} onChange={(e) => update({ name: e.target.value })} />
       </div>
       <div className={s.row}>
-        <label>시작 비트</label>
+        <label htmlFor="clip-start-beat">시작 비트</label>
         <input
+          id="clip-start-beat"
           type="number"
           min={0}
           step={0.25}
@@ -132,8 +156,9 @@ function ClipInspector({ clipId }: { clipId: string }) {
         />
       </div>
       <div className={s.row}>
-        <label>길이 비트</label>
+        <label htmlFor="clip-length-beats">길이 비트</label>
         <input
+          id="clip-length-beats"
           type="number"
           min={0.25}
           step={0.25}
@@ -142,13 +167,132 @@ function ClipInspector({ clipId }: { clipId: string }) {
         />
       </div>
       <div className={s.row}>
-        <label>반복</label>
+        <label htmlFor="clip-loop">반복</label>
         <input
+          id="clip-loop"
           type="checkbox"
           checked={clip.loop}
-          onChange={(e) => updateClip(clip.id, { loop: e.target.checked })}
+          onChange={(e) => update({ loop: e.target.checked })}
         />
       </div>
+      {clip.type === "audio" ? (
+        <AudioClipControls clip={clip} update={update} />
+      ) : null}
+    </>
+  );
+}
+
+function AudioClipControls({
+  clip,
+  update,
+}: {
+  clip: AudioClip;
+  update: (patch: Partial<Clip>) => void;
+}) {
+  const maxFadeBeats = Math.max(0, clip.lengthBeats);
+
+  return (
+    <>
+      <div className={s.section}>오디오</div>
+      <div className={s.row}>
+        <label htmlFor="audio-clip-gain">게인 (dB)</label>
+        <input
+          id="audio-clip-gain"
+          type="number"
+          min={AUDIO_GAIN_DB_MIN}
+          max={AUDIO_GAIN_DB_MAX}
+          step={0.5}
+          value={clip.gainDb}
+          onChange={(event) =>
+            updateBoundedNumber(
+              event.currentTarget.valueAsNumber,
+              AUDIO_GAIN_DB_MIN,
+              AUDIO_GAIN_DB_MAX,
+              (gainDb) => update({ gainDb }),
+            )
+          }
+        />
+      </div>
+      <div className={s.row}>
+        <label htmlFor="audio-clip-offset">소스 오프셋 (비트)</label>
+        <input
+          id="audio-clip-offset"
+          type="number"
+          min={0}
+          max={AUDIO_OFFSET_BEATS_MAX}
+          step={0.25}
+          value={clip.offsetBeats}
+          onChange={(event) =>
+            updateBoundedNumber(
+              event.currentTarget.valueAsNumber,
+              0,
+              AUDIO_OFFSET_BEATS_MAX,
+              (offsetBeats) => update({ offsetBeats }),
+            )
+          }
+        />
+      </div>
+      <div className={s.row}>
+        <label htmlFor="audio-clip-fade-in">페이드 인 (비트)</label>
+        <input
+          id="audio-clip-fade-in"
+          type="number"
+          min={0}
+          max={maxFadeBeats}
+          step={0.125}
+          value={clip.fadeInBeats}
+          onChange={(event) =>
+            updateBoundedNumber(
+              event.currentTarget.valueAsNumber,
+              0,
+              maxFadeBeats,
+              (fadeInBeats) => update({ fadeInBeats }),
+            )
+          }
+        />
+      </div>
+      <div className={s.row}>
+        <label htmlFor="audio-clip-fade-out">페이드 아웃 (비트)</label>
+        <input
+          id="audio-clip-fade-out"
+          type="number"
+          min={0}
+          max={maxFadeBeats}
+          step={0.125}
+          value={clip.fadeOutBeats}
+          onChange={(event) =>
+            updateBoundedNumber(
+              event.currentTarget.valueAsNumber,
+              0,
+              maxFadeBeats,
+              (fadeOutBeats) => update({ fadeOutBeats }),
+            )
+          }
+        />
+      </div>
+      <div className={s.row}>
+        <label htmlFor="audio-clip-pitch">피치 (반음)</label>
+        <input
+          id="audio-clip-pitch"
+          type="number"
+          min={AUDIO_PITCH_SEMITONES_MIN}
+          max={AUDIO_PITCH_SEMITONES_MAX}
+          step={1}
+          value={clip.pitchSemitones}
+          aria-describedby="audio-clip-pitch-note"
+          onChange={(event) =>
+            updateBoundedNumber(
+              event.currentTarget.valueAsNumber,
+              AUDIO_PITCH_SEMITONES_MIN,
+              AUDIO_PITCH_SEMITONES_MAX,
+              (pitchSemitones) => update({ pitchSemitones }),
+            )
+          }
+        />
+      </div>
+      <p id="audio-clip-pitch-note" className={s.notice} role="note">
+        피치는 Varispeed 방식으로 적용되어 재생 길이도 함께 변합니다. 타임 스트레치는 포함되지 않습니다.
+      </p>
     </>
   );
 }

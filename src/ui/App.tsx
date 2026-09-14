@@ -27,6 +27,8 @@ import {
 } from "@/audio/playbackLifecycle";
 import { subscribeTrackLifecycle } from "@/audio/tracks/lifecycle";
 import { installLauncherController } from "@/audio/launcherController";
+import { installSamplePrefetch } from "@/audio/samplePrefetch";
+import { subscribeAudioClipEditLifecycle } from "@/audio/clipEditLifecycle";
 import s from "./App.module.css";
 
 export function App() {
@@ -48,6 +50,8 @@ export function App() {
     );
     const unsubTrackLifecycle = subscribeTrackLifecycle();
     const stopLauncherController = installLauncherController();
+    const stopSamplePrefetch = installSamplePrefetch();
+    const unsubAudioClipEdits = subscribeAudioClipEditLifecycle();
     void loadSampleMetadata();
     void loadLatestProject();
     const stopAutosave = startAutosave();
@@ -68,6 +72,8 @@ export function App() {
       unsubTransport();
       unsubTrackLifecycle();
       stopLauncherController();
+      stopSamplePrefetch();
+      unsubAudioClipEdits();
       if (stop) stop();
       else stopTransportClock();
       stopMetronome?.();
