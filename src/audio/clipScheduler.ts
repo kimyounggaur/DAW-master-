@@ -161,6 +161,7 @@ function scheduleAudioEvent(
   const node = getOrCreateTrackNode(trackId);
   if (!node) return;
   const key = k({ clipId: clip.id, beatKey: clip.startBeat * 1000, source });
+  const sourceKey = `${clip.id}:${clip.startBeat}`;
   if (scheduledKeys.has(key)) return;
   // resolve sample buffer
   import("@/storage/opfs").then(({ getDecodedSample }) => {
@@ -177,10 +178,10 @@ function scheduleAudioEvent(
         beatsToSeconds(clip.offsetBeats, bpm),
         beatsToSeconds(clip.lengthBeats, bpm),
       );
-      audioSources.set(clip.id, src);
+      audioSources.set(sourceKey, src);
       scheduledKeys.add(key);
       src.onended = () => {
-        audioSources.delete(clip.id);
+        audioSources.delete(sourceKey);
         scheduledKeys.delete(key);
       };
     });
