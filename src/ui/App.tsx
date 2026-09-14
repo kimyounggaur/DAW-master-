@@ -52,8 +52,12 @@ export function App() {
       startScheduler();
     });
     const unsubTransport = useTransportStore.subscribe((state, prev) => {
-      if (state.isPlaying && !prev.isPlaying) resyncSchedule();
-      if (!state.isPlaying && prev.isPlaying) resyncSchedule();
+      if (
+        state.isPlaying !== prev.isPlaying ||
+        state.positionBeats !== prev.positionBeats
+      ) {
+        resyncSchedule();
+      }
     });
     return () => {
       unsub();

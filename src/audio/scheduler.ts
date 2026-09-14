@@ -2,6 +2,8 @@ import { engine } from "./engine";
 import { useTransportStore } from "@/state/transportStore";
 import { useProjectStore } from "@/state/projectStore";
 import { secondsToBeats, beatsToSeconds } from "@/model/time";
+import { clearAudioPlayback } from "./clipScheduler";
+import { resetMetronomeMemory } from "./metronome";
 
 export interface ScheduleEvent {
   /** ctx time when event should fire */
@@ -96,6 +98,8 @@ export function clearProducers(): void {
 
 /** Reset schedule cursor when user seeks. */
 export function resyncSchedule(): void {
+  clearAudioPlayback();
+  resetMetronomeMemory();
   const ctx = engine.ctx;
   if (!ctx) return;
   nextScheduleBeat = useTransportStore.getState().positionBeats;
