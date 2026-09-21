@@ -5,38 +5,39 @@ import type { Track } from "@/model/track";
 import { newId } from "@/lib/id";
 import { useClipboardStore } from "@/state/clipboardStore";
 import { useHistoryStore } from "@/state/historyStore";
-import {
-  trackAcceptsClip,
-  useProjectStore,
-} from "@/state/projectStore";
+import { trackAcceptsClip, useProjectStore } from "@/state/projectStore";
+import { useRecordingStore } from "@/state/recordingStore";
 import { useTransportStore } from "@/state/transportStore";
 import { useUiStore, type SnapValue } from "@/state/uiStore";
+import { t } from "@/i18n";
+
+export type ShortcutGroup = "editing" | "navigation" | "transport" | "view";
 
 export interface ShortcutDefinition {
   keys: string;
   label: string;
-  group: "편집" | "이동" | "트랜스포트" | "보기";
+  group: ShortcutGroup;
 }
 
 export const SHORTCUTS: readonly ShortcutDefinition[] = [
-  { keys: "Ctrl/Cmd + Z", label: "실행 취소", group: "편집" },
-  { keys: "Ctrl/Cmd + Shift + Z", label: "다시 실행", group: "편집" },
-  { keys: "Ctrl/Cmd + C", label: "클립 복사", group: "편집" },
-  { keys: "Ctrl/Cmd + X", label: "클립 잘라내기", group: "편집" },
-  { keys: "Ctrl/Cmd + V", label: "재생헤드에 붙여넣기", group: "편집" },
-  { keys: "Ctrl/Cmd + D", label: "선택 클립 복제", group: "편집" },
-  { keys: "Ctrl/Cmd + A", label: "현재 트랙 전체 선택", group: "편집" },
-  { keys: "Delete / Backspace", label: "선택 클립 삭제", group: "편집" },
-  { keys: "E", label: "재생헤드에서 분할", group: "편집" },
-  { keys: "L", label: "선택 구간을 루프로", group: "편집" },
-  { keys: "← / →", label: "스냅 단위 이동", group: "이동" },
-  { keys: "Shift + ← / →", label: "스냅 10칸 이동", group: "이동" },
-  { keys: "↑ / ↓", label: "위·아래 트랙으로 이동", group: "이동" },
-  { keys: "1 / 2 / 3", label: "스냅: 마디 / 박 / 1/16", group: "이동" },
-  { keys: "Space", label: "재생 / 일시정지", group: "트랜스포트" },
-  { keys: "Shift + Space", label: "처음부터 재생", group: "트랜스포트" },
-  { keys: "Enter", label: "재생헤드를 처음으로", group: "트랜스포트" },
-  { keys: "?", label: "단축키 도움말", group: "보기" },
+  { keys: "Ctrl/Cmd + Z", label: t("shortcuts.undo"), group: "editing" },
+  { keys: "Ctrl/Cmd + Shift + Z", label: t("shortcuts.redo"), group: "editing" },
+  { keys: "Ctrl/Cmd + C", label: t("shortcuts.copyClip"), group: "editing" },
+  { keys: "Ctrl/Cmd + X", label: t("shortcuts.cutClip"), group: "editing" },
+  { keys: "Ctrl/Cmd + V", label: t("shortcuts.pasteAtPlayhead"), group: "editing" },
+  { keys: "Ctrl/Cmd + D", label: t("shortcuts.duplicateSelected"), group: "editing" },
+  { keys: "Ctrl/Cmd + A", label: t("shortcuts.selectTrackClips"), group: "editing" },
+  { keys: "Delete / Backspace", label: t("shortcuts.deleteSelected"), group: "editing" },
+  { keys: "E", label: t("shortcuts.splitAtPlayhead"), group: "editing" },
+  { keys: "L", label: t("shortcuts.loopSelection"), group: "editing" },
+  { keys: "← / →", label: t("shortcuts.moveBySnap"), group: "navigation" },
+  { keys: "Shift + ← / →", label: t("shortcuts.moveByTenSnaps"), group: "navigation" },
+  { keys: "↑ / ↓", label: t("shortcuts.moveAcrossTracks"), group: "navigation" },
+  { keys: "1 / 2 / 3", label: t("shortcuts.chooseSnap"), group: "navigation" },
+  { keys: "Space", label: t("shortcuts.playPause"), group: "transport" },
+  { keys: "Shift + Space", label: t("shortcuts.playFromStart"), group: "transport" },
+  { keys: "Enter", label: t("shortcuts.rewind"), group: "transport" },
+  { keys: "?", label: t("shortcuts.help"), group: "view" },
 ];
 
 export interface ShortcutControllerOptions {
@@ -46,9 +47,11 @@ export interface ShortcutControllerOptions {
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return target.closest(
-    "input, textarea, select, button, a[href], [contenteditable=''], [contenteditable='true'], [role='textbox'], [role='button'], [role='slider'], [role='spinbutton']",
-  ) !== null;
+  return (
+    target.closest(
+      "input, textarea, select, button, a[href], [contenteditable=''], [contenteditable='true'], [role='textbox'], [role='button'], [role='slider'], [role='spinbutton']",
+    ) !== null
+  );
 }
 
 function selectedClipIds(): string[] {
@@ -80,7 +83,7 @@ function copySelection(): number {
 function cutSelection(): void {
   const ids = selectedClipIds();
   if (ids.length === 0 || useClipboardStore.getState().copyClips(ids) === 0) return;
-  withHistoryGroup("클립 잘라내기", () => {
+  withHistoryGroup(t("shortcuts.cutClip"), () => {
     useProjectStore.getState().deleteClips(ids);
   });
   useUiStore.getState().selectClips([], "replace");
@@ -141,19 +144,21 @@ function pasteAtPlayhead(): void {
   const pending = clipboard.flatMap((source): PendingPaste[] => {
     const track = resolvePasteTrack(source, project.tracks);
     if (!track) return [];
-    return [{
-      source,
-      track,
-      startBeat: Math.max(0, position + source.startBeat - earliest),
-    }];
+    return [
+      {
+        source,
+        track,
+        startBeat: Math.max(0, position + source.startBeat - earliest),
+      },
+    ];
   });
   if (pending.length === 0) {
-    useUiStore.getState().showToast("붙여넣을 수 있는 호환 트랙이 없습니다.", "error");
+    useUiStore.getState().showToast(t("shortcuts.noCompatiblePasteTrack"), "error");
     return;
   }
 
   const pastedIds: string[] = [];
-  withHistoryGroup("클립 붙여넣기", () => {
+  withHistoryGroup(t("history.clipPaste"), () => {
     for (const item of pending) pastedIds.push(addClipboardClip(item));
   });
   useUiStore.getState().selectClips(pastedIds, "replace");
@@ -165,7 +170,7 @@ function duplicateSelection(): void {
   const earliest = Math.min(...clips.map((clip) => clip.startBeat));
   const latest = Math.max(...clips.map((clip) => clip.startBeat + clip.lengthBeats));
   let duplicatedIds: string[] = [];
-  withHistoryGroup("클립 복제", () => {
+  withHistoryGroup(t("history.clipDuplicate"), () => {
     duplicatedIds = useProjectStore.getState().duplicateClips(
       clips.map((clip) => clip.id),
       { beatOffset: Math.max(0.25, latest - earliest) },
@@ -177,7 +182,7 @@ function duplicateSelection(): void {
 function deleteSelection(): void {
   const ids = selectedClipIds();
   if (ids.length === 0) return;
-  withHistoryGroup("클립 삭제", () => useProjectStore.getState().deleteClips(ids));
+  withHistoryGroup(t("history.clipDelete"), () => useProjectStore.getState().deleteClips(ids));
   useUiStore.getState().selectClips([], "replace");
 }
 
@@ -187,7 +192,7 @@ function splitSelection(): void {
     (clip) => position > clip.startBeat && position < clip.startBeat + clip.lengthBeats,
   );
   if (clips.length === 0) return;
-  withHistoryGroup("클립 분할", () => {
+  withHistoryGroup(t("history.clipSplit"), () => {
     const state = useProjectStore.getState();
     for (const clip of clips) state.splitClip(clip.id, position);
   });
@@ -216,7 +221,7 @@ function moveSelectionByGrid(direction: -1 | 1, multiplier: number): void {
   const earliest = Math.min(...clips.map((clip) => clip.startBeat));
   const delta = Math.max(desiredDelta, -earliest);
   if (delta === 0) return;
-  withHistoryGroup("클립 이동", () => {
+  withHistoryGroup(t("history.clipMove"), () => {
     useProjectStore.getState().updateClips(
       clips.map((clip) => ({
         clipId: clip.id,
@@ -238,10 +243,12 @@ function moveSelectionAcrossTracks(direction: -1 | 1): void {
       : [];
   });
   if (updates.length !== clips.length) {
-    useUiStore.getState().showToast("선택 클립을 해당 트랙으로 이동할 수 없습니다.", "error");
+    useUiStore.getState().showToast(t("shortcuts.cannotMoveAcrossTracks"), "error");
     return;
   }
-  withHistoryGroup("클립 트랙 이동", () => useProjectStore.getState().updateClips(updates));
+  withHistoryGroup(t("history.clipTrackMove"), () =>
+    useProjectStore.getState().updateClips(updates),
+  );
   const primary = clips.at(-1);
   if (primary) {
     const primaryUpdate = updates.find((update) => update.clipId === primary.id);
@@ -254,9 +261,9 @@ function moveSelectionAcrossTracks(direction: -1 | 1): void {
 function selectCurrentTrackClips(): void {
   const ui = useUiStore.getState();
   if (!ui.selectedTrackId) return;
-  const track = useProjectStore.getState().project.tracks.find(
-    (candidate) => candidate.id === ui.selectedTrackId,
-  );
+  const track = useProjectStore
+    .getState()
+    .project.tracks.find((candidate) => candidate.id === ui.selectedTrackId);
   if (track) ui.selectClips(track.timelineClips, "replace");
 }
 
@@ -324,6 +331,8 @@ export async function handleGlobalShortcut(
   if (!command && !event.altKey && event.code === "Space") {
     event.preventDefault();
     if (event.repeat) return true;
+    const recordingPhase = useRecordingStore.getState().phase;
+    if (recordingPhase === "requesting" || recordingPhase === "countIn") return true;
     const transport = useTransportStore.getState();
     if (event.shiftKey) {
       transport.stop();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import { AlertTriangle, Download, X } from "lucide-react";
 import {
   exportableStemTracks,
@@ -17,6 +17,7 @@ import type { NormalizeTargetDb } from "@/audio/render/postProcess";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
 import { useUiStore } from "@/state/uiStore";
+import { t } from "@/i18n";
 import s from "./ExportDialog.module.css";
 
 interface Props {
@@ -53,18 +54,18 @@ function progressDetail(progress: AudioExportProgress): string {
   const track = progress.trackName
     ? `${progress.trackIndex ?? 1}/${progress.trackCount ?? 1} · ${progress.trackName} · `
     : "";
-  if (progress.phase === "rendering") return `${track}오디오 렌더링 중`;
-  if (progress.phase === "encoding") return `${track}WAV 인코딩 중`;
-  return "스템 ZIP 압축 중";
+  if (progress.phase === "rendering") return t("export.renderingTrack", { track });
+  if (progress.phase === "encoding") return t("export.encodingTrack", { track });
+  return t("export.compressingStems");
 }
 
 function formatEta(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds)) return "계산 중…";
-  if (seconds < 1) return "곧 완료";
-  if (seconds < 60) return `약 ${Math.ceil(seconds)}초 남음`;
+  if (seconds === null || !Number.isFinite(seconds)) return t("export.etaCalculating");
+  if (seconds < 1) return t("export.etaSoon");
+  if (seconds < 60) return t("export.etaSeconds", { seconds: Math.ceil(seconds) });
   const minutes = Math.floor(seconds / 60);
   const remainder = Math.ceil(seconds % 60);
-  return `약 ${minutes}분 ${remainder}초 남음`;
+  return t("export.etaMinutes", { minutes, seconds: remainder });
 }
 
 function isAbortError(error: unknown): boolean {
@@ -121,7 +122,9 @@ export function ExportDialog({ open, onClose }: Props) {
 
   const cancelExport = useCallback(() => {
     if (!abortRef.current) return;
-    setJob((current) => (current ? { ...current, cancelling: true, detail: "취소하는 중" } : null));
+    setJob((current) =>
+      current ? { ...current, cancelling: true, detail: t("export.cancelling") } : null,
+    );
     abortRef.current.abort();
   }, []);
 
@@ -168,7 +171,7 @@ export function ExportDialog({ open, onClose }: Props) {
     setJob({
       fraction: 0,
       phase: "rendering",
-      detail: "렌더 준비 중",
+      detail: t("export.preparingRender"),
       etaSeconds: null,
       cancelling: false,
     });
@@ -223,25 +226,23 @@ export function ExportDialog({ open, onClose }: Props) {
         const result = await renderMixdownWav(project, options);
         blob = result.blob;
         fileName = `${baseName}.wav`;
-        truePeakClips = result.analysis.truePeakClips ? ["마스터"] : [];
+        truePeakClips = result.analysis.truePeakClips ? [t("export.master")] : [];
       }
       if (controller.signal.aborted) return;
       downloadBlob(blob, fileName);
       if (mountedRef.current) {
         setOutcome({ fileName, truePeakClips });
         showToast(
-          truePeakClips.length > 0
-            ? "익스포트 완료 · 트루 피크 클리핑을 확인하세요."
-            : "익스포트 완료",
+          truePeakClips.length > 0 ? t("export.completedWithClipping") : t("export.completed"),
           truePeakClips.length > 0 ? "info" : "success",
         );
       }
     } catch (error) {
       if (mountedRef.current) {
-        if (isAbortError(error)) showToast("익스포트를 취소했습니다.", "info");
+        if (isAbortError(error)) showToast(t("export.cancelled"), "info");
         else {
           console.warn("export failed", error);
-          showToast("익스포트에 실패했습니다.", "error");
+          showToast(t("export.failed"), "error");
         }
       }
     } finally {
@@ -250,14 +251,14 @@ export function ExportDialog({ open, onClose }: Props) {
     }
   };
 
-  const onBackdropClick = (event: MouseEvent<HTMLDivElement>): void => {
+  const onBackdropPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
     if (event.target === event.currentTarget) closeDialog();
   };
 
   if (!open) return null;
 
   return (
-    <div className={s.backdrop} onMouseDown={onBackdropClick}>
+    <div className={s.backdrop} onPointerDown={onBackdropPointerDown}>
       <section
         className={s.dialog}
         role="dialog"
@@ -267,16 +268,14 @@ export function ExportDialog({ open, onClose }: Props) {
       >
         <header className={s.header}>
           <div>
-            <h2 id="export-dialog-title">오디오 내보내기</h2>
-            <p id="export-dialog-description">
-              프로젝트 믹스 또는 트랙별 스템을 WAV로 렌더링합니다.
-            </p>
+            <h2 id="export-dialog-title">{t("export.audio")}</h2>
+            <p id="export-dialog-description">{t("export.description")}</p>
           </div>
           <button
             className={s.iconButton}
             type="button"
             onClick={closeDialog}
-            aria-label="내보내기 창 닫기"
+            aria-label={t("export.closeDialog")}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -284,70 +283,70 @@ export function ExportDialog({ open, onClose }: Props) {
 
         <form className={s.form} onSubmit={startExport}>
           <fieldset className={s.fields} disabled={busy}>
-            <legend className={s.srOnly}>내보내기 설정</legend>
+            <legend className={s.srOnly}>{t("export.settings")}</legend>
 
             <label className={`${s.field} ${s.fullWidth}`}>
-              <span>파일명</span>
+              <span>{t("export.fileName")}</span>
               <input
                 autoFocus
                 value={filename}
                 onChange={(event) => setFilename(event.target.value)}
-                placeholder="flowdaw-export"
+                placeholder={t("export.fileNamePlaceholder")}
               />
             </label>
 
             <label className={s.field}>
-              <span>WAV 포맷</span>
+              <span>{t("export.wavFormat")}</span>
               <select
                 value={String(bitDepth)}
                 onChange={(event) => setBitDepth(asBitDepth(event.target.value))}
               >
-                <option value="16">16-bit PCM</option>
-                <option value="24">24-bit PCM</option>
-                <option value="32f">32-bit Float</option>
+                <option value="16">{t("export.format16Bit")}</option>
+                <option value="24">{t("export.format24Bit")}</option>
+                <option value="32f">{t("export.format32Float")}</option>
               </select>
             </label>
 
             <label className={s.field}>
-              <span>샘플 레이트</span>
+              <span>{t("export.sampleRate")}</span>
               <select
                 value={sampleRate}
                 onChange={(event) => setSampleRate(Number(event.target.value) as 44_100 | 48_000)}
               >
-                <option value={48_000}>48 kHz</option>
-                <option value={44_100}>44.1 kHz</option>
+                <option value={48_000}>{t("export.sampleRate48")}</option>
+                <option value={44_100}>{t("export.sampleRate441")}</option>
               </select>
             </label>
 
             <label className={s.field}>
-              <span>채널</span>
+              <span>{t("export.channels")}</span>
               <select
                 value={numChannels}
                 onChange={(event) => setNumChannels(Number(event.target.value) as 1 | 2)}
               >
-                <option value={2}>스테레오</option>
-                <option value={1}>모노</option>
+                <option value={2}>{t("export.stereo")}</option>
+                <option value={1}>{t("export.mono")}</option>
               </select>
             </label>
 
             <label className={s.field}>
-              <span>구간</span>
+              <span>{t("export.range")}</span>
               <select
                 value={rangeMode}
                 onChange={(event) => setRangeMode(event.target.value as BounceRangeMode)}
               >
-                <option value="whole">전체 프로젝트</option>
+                <option value="whole">{t("export.wholeProject")}</option>
                 <option value="loop" disabled={!hasLoopRange}>
-                  루프 구간
+                  {t("export.loopRange")}
                 </option>
                 <option value="selection" disabled={selectedClipIds.size === 0}>
-                  선택 클립 ({selectedClipIds.size})
+                  {t("export.selectedClips", { count: selectedClipIds.size })}
                 </option>
               </select>
             </label>
 
             <div className={`${s.field} ${s.tailField}`}>
-              <span>테일</span>
+              <span>{t("export.tail")}</span>
               <div className={s.segmented}>
                 <button
                   type="button"
@@ -355,7 +354,7 @@ export function ExportDialog({ open, onClose }: Props) {
                   onClick={() => setTailMode("auto")}
                   aria-pressed={tailMode === "auto"}
                 >
-                  자동 ({automaticTailSeconds.toFixed(1)}초)
+                  {t("export.automaticTail", { seconds: automaticTailSeconds.toFixed(1) })}
                 </button>
                 <button
                   type="button"
@@ -363,12 +362,12 @@ export function ExportDialog({ open, onClose }: Props) {
                   onClick={() => setTailMode("manual")}
                   aria-pressed={tailMode === "manual"}
                 >
-                  수동
+                  {t("export.manualTail")}
                 </button>
               </div>
               {tailMode === "manual" ? (
                 <label className={s.inlineNumber}>
-                  <span className={s.srOnly}>수동 테일 시간(초)</span>
+                  <span className={s.srOnly}>{t("export.manualTailSeconds")}</span>
                   <input
                     type="number"
                     min={0}
@@ -381,20 +380,20 @@ export function ExportDialog({ open, onClose }: Props) {
                       )
                     }
                   />
-                  <span>초</span>
+                  <span>{t("export.seconds")}</span>
                 </label>
               ) : null}
             </div>
 
             <label className={s.field}>
-              <span>노멀라이즈</span>
+              <span>{t("export.normalize")}</span>
               <select
                 value={String(normalize)}
                 onChange={(event) => setNormalize(asNormalizeTarget(event.target.value))}
               >
-                <option value="off">끄기</option>
-                <option value="-1">-1.0 dBFS</option>
-                <option value="-0.3">-0.3 dBFS</option>
+                <option value="off">{t("export.normalizeOff")}</option>
+                <option value="-1">{t("export.normalizeMinusOne")}</option>
+                <option value="-0.3">{t("export.normalizeMinusPointThree")}</option>
               </select>
             </label>
 
@@ -406,8 +405,8 @@ export function ExportDialog({ open, onClose }: Props) {
                 onChange={(event) => setDither(event.target.checked)}
               />
               <span>
-                TPDF 디더
-                <small>정수 PCM 양자화 노이즈를 줄입니다.</small>
+                {t("export.dither")}
+                <small>{t("export.ditherDescription")}</small>
               </span>
             </label>
 
@@ -419,18 +418,21 @@ export function ExportDialog({ open, onClose }: Props) {
                 onChange={(event) => setStems(event.target.checked)}
               />
               <span>
-                트랙별 스템 ZIP
+                {t("export.stems")}
                 <small>
                   {stemCount > 0
-                    ? `${stemCount}개 소스 트랙 · 버스와 마스터 처리를 포함합니다.`
-                    : "내보낼 소스 트랙이 없습니다."}
+                    ? t("export.stemCountDescription", { count: stemCount })
+                    : t("export.noStemTracks")}
                 </small>
               </span>
             </label>
           </fieldset>
 
           <div className={s.summary}>
-            {project.arrangement.lengthBars}마디 · BPM {project.meta.bpm} · 최대 테일 10초
+            {t("export.projectSummary", {
+              bars: project.arrangement.lengthBars,
+              bpm: project.meta.bpm,
+            })}
           </div>
 
           {job ? (
@@ -439,7 +441,7 @@ export function ExportDialog({ open, onClose }: Props) {
                 <span>{job.detail}</span>
                 <span>{Math.round(job.fraction * 100)}%</span>
               </div>
-              <progress value={job.fraction} max={1} aria-label="내보내기 진행률" />
+              <progress value={job.fraction} max={1} aria-label={t("export.progress")} />
               <div className={s.eta}>{formatEta(job.etaSeconds)}</div>
             </div>
           ) : null}
@@ -453,9 +455,9 @@ export function ExportDialog({ open, onClose }: Props) {
                 <AlertTriangle size={16} aria-hidden="true" />
               ) : null}
               <span>
-                {outcome.fileName} 완료
+                {t("export.fileComplete", { fileName: outcome.fileName })}
                 {outcome.truePeakClips.length > 0
-                  ? ` · 트루 피크 0 dBTP 초과: ${outcome.truePeakClips.join(", ")}`
+                  ? t("export.truePeakExceeded", { tracks: outcome.truePeakClips.join(", ") })
                   : ""}
               </span>
             </div>
@@ -463,7 +465,7 @@ export function ExportDialog({ open, onClose }: Props) {
 
           <footer className={s.actions}>
             <button type="button" onClick={closeDialog}>
-              닫기
+              {t("common.close")}
             </button>
             {busy ? (
               <button
@@ -472,12 +474,12 @@ export function ExportDialog({ open, onClose }: Props) {
                 onClick={cancelExport}
                 disabled={job.cancelling}
               >
-                {job.cancelling ? "취소 중…" : "취소"}
+                {job.cancelling ? t("common.cancelling") : t("common.cancel")}
               </button>
             ) : (
               <button className={s.primaryButton} type="submit" disabled={stems && stemCount === 0}>
                 <Download size={16} aria-hidden="true" />
-                {stems ? "스템 ZIP 내보내기" : "WAV 내보내기"}
+                {stems ? t("export.stemAction") : t("export.wavAction")}
               </button>
             )}
           </footer>

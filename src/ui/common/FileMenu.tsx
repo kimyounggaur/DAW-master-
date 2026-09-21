@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ChevronDown, Clock3, FileDown, FilePlus2, FolderOpen, Save, SaveAll } from "lucide-react";
 import { useProjectFileStore } from "@/state/projectFileStore";
+import { t } from "@/i18n";
 import {
   createNewProject,
   openProjectBundleFile,
@@ -91,14 +92,14 @@ export function FileMenu() {
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        title={currentFileName ?? "프로젝트 파일 메뉴"}
+        title={currentFileName ?? t("file.menuTitle")}
         onClick={() => setOpen((visible) => !visible)}
       >
-        파일
+        {t("file.menu")}
         {dirty ? (
           <>
             <span className={s.dirtyDot} aria-hidden="true" />
-            <span className={s.srOnly}>저장되지 않은 변경 있음</span>
+            <span className={s.srOnly}>{t("file.unsavedChanges")}</span>
           </>
         ) : null}
         <ChevronDown size={13} aria-hidden="true" />
@@ -119,7 +120,7 @@ export function FileMenu() {
           className={s.menu}
           ref={menuRef}
           role="menu"
-          aria-label="프로젝트 파일"
+          aria-label={t("file.projectMenu")}
           onKeyDown={onMenuKeyDown}
         >
           <button
@@ -129,7 +130,7 @@ export function FileMenu() {
             onClick={() => runAndClose(createNewProject)}
           >
             <FilePlus2 size={15} aria-hidden="true" />
-            <span>새 프로젝트</span>
+            <span>{t("file.newProject")}</span>
           </button>
           <button
             type="button"
@@ -141,7 +142,7 @@ export function FileMenu() {
             }}
           >
             <FolderOpen size={15} aria-hidden="true" />
-            <span>열기 (.flowdaw)</span>
+            <span>{t("file.openFlowdaw")}</span>
           </button>
           <button
             type="button"
@@ -150,8 +151,8 @@ export function FileMenu() {
             onClick={() => runAndClose(() => saveProjectFile("save"))}
           >
             <Save size={15} aria-hidden="true" />
-            <span>저장</span>
-            <kbd>Ctrl+S</kbd>
+            <span>{t("file.save")}</span>
+            <kbd>{t("file.saveShortcut")}</kbd>
           </button>
           <button
             type="button"
@@ -160,7 +161,7 @@ export function FileMenu() {
             onClick={() => runAndClose(() => saveProjectFile("save-as"))}
           >
             <SaveAll size={15} aria-hidden="true" />
-            <span>다른 이름으로</span>
+            <span>{t("file.saveAs")}</span>
           </button>
           <button
             type="button"
@@ -169,17 +170,17 @@ export function FileMenu() {
             onClick={() => runAndClose(() => saveProjectFile("export"))}
           >
             <FileDown size={15} aria-hidden="true" />
-            <span>프로젝트 내보내기 (.flowdaw)</span>
+            <span>{t("file.exportFlowdaw")}</span>
           </button>
 
           <div className={s.separator} role="separator" />
           <div className={s.sectionLabel} role="presentation">
             <Clock3 size={13} aria-hidden="true" />
-            최근 프로젝트
+            {t("file.recentProjects")}
           </div>
-          {recentLoading ? <div className={s.empty}>불러오는 중…</div> : null}
+          {recentLoading ? <div className={s.empty}>{t("common.loading")}</div> : null}
           {!recentLoading && recentProjects.length === 0 ? (
-            <div className={s.empty}>최근 프로젝트가 없습니다.</div>
+            <div className={s.empty}>{t("file.noRecentProjects")}</div>
           ) : null}
           {!recentLoading
             ? recentProjects.map((project) => (
@@ -193,7 +194,10 @@ export function FileMenu() {
                 >
                   <span className={s.recentTitle}>{project.title}</span>
                   <span className={s.recentMeta}>
-                    {recentDateFormatter.format(project.updatedAt)} · 트랙 {project.trackCount}개
+                    {t("file.recentMetadata", {
+                      date: recentDateFormatter.format(project.updatedAt),
+                      count: project.trackCount,
+                    })}
                   </span>
                 </button>
               ))

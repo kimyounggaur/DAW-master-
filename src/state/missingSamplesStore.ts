@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "@/i18n";
 import type { Project } from "@/model/project";
 import { useHistoryStore } from "./historyStore";
 import { useProjectStore, type ClipUpdate } from "./projectStore";
@@ -38,7 +39,7 @@ export interface MissingSamplesState {
 let operationRevision = 0;
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "샘플을 처리하지 못했습니다.";
+  return error instanceof Error ? error.message : t("samples.processingFailed");
 }
 
 export const useMissingSamplesStore = create<MissingSamplesState>()((set, get) => ({
@@ -132,7 +133,7 @@ export const useMissingSamplesStore = create<MissingSamplesState>()((set, get) =
         patch: { sampleId: update.replacementSampleId },
       }));
       if (updates.length > 0) {
-        useHistoryStore.getState().beginGroup("누락 샘플 수동 연결");
+        useHistoryStore.getState().beginGroup(t("history.missingSampleManualLink"));
         try {
           useProjectStore.getState().updateClips(updates);
         } finally {

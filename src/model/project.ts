@@ -1,5 +1,6 @@
 import type { Track } from "./track";
 import type { Clip } from "./clip";
+import type { AutomationLane } from "./automation";
 
 export type Pitch = "C" | "C#" | "D" | "D#" | "E" | "F" | "F#" | "G" | "G#" | "A" | "A#" | "B";
 export type Scale = "major" | "minor" | "dorian" | "mixolydian" | "phrygian" | "lydian" | "locrian";
@@ -27,11 +28,12 @@ export interface ProjectMeta {
 
 export interface Project {
   id: string;
-  version: 2;
+  version: 3;
   meta: ProjectMeta;
   tracks: Track[];
   clips: Record<string, Clip>;
   scenes: Scene[];
   arrangement: { lengthBars: number };
   markers: Marker[];
+  automation: AutomationLane[];
 }

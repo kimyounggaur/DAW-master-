@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { ProjectBundleProgress } from "@/storage/projectBundle";
 import type { RecentProjectSummary } from "@/storage/recentProjects";
 
-export type ProjectFileOperationKind = "opening" | "saving" | "saving-as" | "exporting";
+export type ProjectFileOperationKind = "opening" | "saving" | "saving-as" | "exporting" | "sharing";
 export type ProjectFileOperationPhase = ProjectBundleProgress["phase"] | "preparing" | "writing";
 
 export interface ProjectFileOperation {

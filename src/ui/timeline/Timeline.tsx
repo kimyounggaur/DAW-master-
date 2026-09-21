@@ -10,7 +10,9 @@ import { TimelineAccessibility } from "./TimelineAccessibility";
 import { putSample, getDecodedSample, getSampleMeta } from "@/storage/opfs";
 import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
+import { DEVICE_LABELS } from "@/audio/devices/registry";
 import { getPositionBeats, subscribePosition } from "@/audio/positionBus";
+import { t } from "@/i18n";
 import { secondsToBeats, snapBeat } from "@/model/time";
 import { useHistoryStore } from "@/state/historyStore";
 import { useMissingSamplesStore } from "@/state/missingSamplesStore";
@@ -62,6 +64,7 @@ export function Timeline() {
         getPositionBeats,
         subscribePosition,
         getSelectedClipIds: () => useUiStore.getState().selectedClipIds,
+        getExpandedAutomationLaneIds: () => useUiStore.getState().expandedAutomationLaneIds,
         getMissingSampleIds: () => useMissingSamplesStore.getState().missingSampleIds,
         getLoop: () => useTransportStore.getState().loop,
       },
@@ -80,7 +83,8 @@ export function Timeline() {
         state.zoomX !== previous.zoomX ||
         state.zoomY !== previous.zoomY ||
         state.scrollX !== previous.scrollX ||
-        state.scrollY !== previous.scrollY
+        state.scrollY !== previous.scrollY ||
+        state.expandedAutomationLaneIds !== previous.expandedAutomationLaneIds
       ) {
         tc.invalidateViewport();
       } else if (
@@ -152,10 +156,13 @@ export function Timeline() {
   };
 
   const onAddDemoDrum = () => {
-    const id = addTrack("drum", "Demo Drums");
+    const id = addTrack("drum", t("timeline.demoDrums"));
     setInstrument(id, "drumSampler");
     // 4-on-the-floor pattern across 2 bars
-    const clipId = addClip(id, "pattern", 0, 8, { name: "Demo Beat", stepCount: 16 });
+    const clipId = addClip(id, "pattern", 0, 8, {
+      name: t("timeline.demoBeat"),
+      stepCount: 16,
+    });
     const project = useProjectStore.getState().project;
     const clip = project.clips[clipId];
     if (clip && clip.type === "pattern") {
@@ -225,10 +232,10 @@ export function Timeline() {
 
     if (device) {
       if (!hoveredTrack || !canDropDevice(device, hoveredTrack.type)) {
-        ui.showToast("이 트랙에는 해당 장치를 놓을 수 없습니다.", "error");
+        ui.showToast(t("timeline.deviceDropRejected"), "error");
         return;
       }
-      useHistoryStore.getState().beginGroup("장치 추가");
+      useHistoryStore.getState().beginGroup(t("history.deviceAdd"));
       if (device.category === "instrument") {
         useProjectStore.getState().setInstrument(hoveredTrack.id, device.kind);
       } else {
@@ -236,12 +243,15 @@ export function Timeline() {
       }
       useHistoryStore.getState().endGroup();
       ui.selectTrack(hoveredTrack.id);
-      ui.showToast(`${device.kind} 추가 완료`, "success");
+      ui.showToast(
+        t("timeline.deviceAdded", { device: deviceDisplayName(device.kind) }),
+        "success",
+      );
       return;
     }
 
     if (hoveredTrack && hoveredTrack.type !== "audio") {
-      ui.showToast("오디오 샘플은 오디오 트랙에만 놓을 수 있습니다.", "error");
+      ui.showToast(t("timeline.audioTrackOnly"), "error");
       return;
     }
     await engine.init();
@@ -254,12 +264,13 @@ export function Timeline() {
 
     if (internalSampleId) {
       const meta = getSampleMeta(internalSampleId);
-      const originalName = meta?.name || `Sample ${internalSampleId.slice(0, 8)}`;
+      const originalName =
+        meta?.name || t("timeline.defaultSampleName", { id: internalSampleId.slice(0, 8) });
       try {
         const buf = await getDecodedSample(internalSampleId);
         if (!buf) throw new Error("Sample not found");
         const lengthBeats = secondsToBeats(buf.duration, project.meta.bpm);
-        useHistoryStore.getState().beginGroup("샘플 추가");
+        useHistoryStore.getState().beginGroup(t("history.sampleAdd"));
         const clipId = useProjectStore
           .getState()
           .addClip(audioTrackId, "audio", beat, lengthBeats, {
@@ -270,15 +281,15 @@ export function Timeline() {
         void preloadPeaks(internalSampleId);
         ui.selectTrack(audioTrackId);
         ui.selectClips([clipId], "replace");
-        ui.showToast(`샘플 추가 완료: ${originalName}`, "success");
+        ui.showToast(t("timeline.sampleAdded", { name: originalName }), "success");
       } catch {
         useHistoryStore.getState().endGroup();
-        ui.showToast(`샘플 추가 실패: ${originalName}`, "error");
+        ui.showToast(t("timeline.sampleAddFailed", { name: originalName }), "error");
       }
       return;
     }
 
-    useHistoryStore.getState().beginGroup("오디오 파일 가져오기");
+    useHistoryStore.getState().beginGroup(t("history.audioFileImport"));
     const importedClipIds: string[] = [];
     for (const file of files) {
       try {
@@ -294,9 +305,12 @@ export function Timeline() {
           });
         importedClipIds.push(clipId);
         void preloadPeaks(sampleId);
-        ui.showToast(`임포트 완료: ${file.name} (${buf.duration.toFixed(2)}s)`, "success");
+        ui.showToast(
+          t("timeline.importCompleted", { name: file.name, duration: buf.duration.toFixed(2) }),
+          "success",
+        );
       } catch {
-        ui.showToast(`임포트 실패: ${file.name}`, "error");
+        ui.showToast(t("timeline.importFailed", { name: file.name }), "error");
       }
     }
     useHistoryStore.getState().endGroup();
@@ -349,7 +363,11 @@ export function Timeline() {
       startBeat: beat,
       lengthBeats,
       invalid: !valid,
-      label: device?.kind ?? (hasFiles ? "Audio file" : "Sample"),
+      label: device
+        ? deviceDisplayName(device.kind)
+        : hasFiles
+          ? t("timeline.audioFile")
+          : t("timeline.sample"),
       fullTrack: Boolean(device),
     });
     e.dataTransfer.dropEffect = valid ? "copy" : "none";
@@ -371,7 +389,7 @@ export function Timeline() {
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       role="application"
-      aria-label="타임라인 편집기"
+      aria-label={t("timeline.editor")}
       aria-describedby="timeline-keyboard-help"
       tabIndex={-1}
     >
@@ -398,16 +416,16 @@ export function Timeline() {
       <TrackHeaders />
       <div className={s.addTrack}>
         <button className={s.addBtn} onClick={() => onAddTrack("instrument")}>
-          + Instrument
+          {t("timeline.addInstrument")}
         </button>
         <button className={s.addBtn} onClick={() => onAddTrack("audio")}>
-          + Audio
+          {t("timeline.addAudio")}
         </button>
         <button className={s.addBtn} onClick={() => onAddTrack("drum")}>
-          + Drum
+          {t("timeline.addDrum")}
         </button>
         <button className={`${s.addBtn} ${s.demoBtn}`} onClick={onAddDemoDrum}>
-          + Demo Drums
+          {t("timeline.addDemoDrums")}
         </button>
       </div>
       {ctxMenu && (
@@ -416,7 +434,7 @@ export function Timeline() {
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onClick={(e) => e.stopPropagation()}
           role="menu"
-          aria-label="타임라인 작업 메뉴"
+          aria-label={t("timeline.actionMenu")}
         >
           {ctxMenu.clipId && (
             <>
@@ -433,7 +451,7 @@ export function Timeline() {
                   setCtxMenu(null);
                 }}
               >
-                선택
+                {t("timeline.select")}
               </button>
               <button
                 className={s.contextMenuItem}
@@ -443,7 +461,7 @@ export function Timeline() {
                     const project = useProjectStore.getState().project;
                     const c = project.clips[ctxMenu.clipId];
                     if (c) {
-                      useHistoryStore.getState().beginGroup("클립 복제");
+                      useHistoryStore.getState().beginGroup(t("history.clipDuplicate"));
                       const [newId] = useProjectStore
                         .getState()
                         .duplicateClips([c.id], { beatOffset: c.lengthBeats });
@@ -454,14 +472,14 @@ export function Timeline() {
                   setCtxMenu(null);
                 }}
               >
-                복제
+                {t("timeline.duplicate")}
               </button>
               <button
                 className={`${s.contextMenuItem} ${s.danger}`}
                 role="menuitem"
                 onClick={() => {
                   if (ctxMenu.clipId) {
-                    useHistoryStore.getState().beginGroup("클립 삭제");
+                    useHistoryStore.getState().beginGroup(t("history.clipDelete"));
                     useProjectStore.getState().deleteClips([ctxMenu.clipId]);
                     useHistoryStore.getState().endGroup();
                     useUiStore.getState().selectClips([], "replace");
@@ -469,7 +487,7 @@ export function Timeline() {
                   setCtxMenu(null);
                 }}
               >
-                삭제
+                {t("timeline.delete")}
               </button>
             </>
           )}
@@ -482,7 +500,7 @@ export function Timeline() {
                 setCtxMenu(null);
               }}
             >
-              트랙 삭제
+              {t("timeline.deleteTrack")}
             </button>
           )}
         </div>
@@ -497,7 +515,7 @@ export function Timeline() {
           pointerEvents: "none",
         }}
       >
-        한 손가락 스크롤 · 두 손가락 가로 확대 · 길게 눌러 메뉴
+        {t("timeline.touchHint")}
       </span>
     </div>
   );
@@ -530,6 +548,12 @@ function canDropDevice(payload: DeviceDragPayload, trackType: TrackType): boolea
   return payload.kind === "drumSampler" ? trackType === "drum" : trackType === "instrument";
 }
 
+function deviceDisplayName(kind: string): string {
+  if (kind === "simpleSynth") return t("browser.simpleSynth");
+  if (kind === "drumSampler") return t("browser.drumSampler");
+  return DEVICE_LABELS[kind] ?? kind;
+}
+
 function trackIdFromHit(hit: HitResult, project: Project): string | null {
   if (hit.kind === "track-header" || hit.kind === "empty") return hit.trackId;
   if (hit.kind === "clip") return project.clips[hit.clipId]?.trackId ?? null;
@@ -543,7 +567,8 @@ function hasBackgroundLayoutChanged(
   if (
     previous.meta.timeSig[0] !== next.meta.timeSig[0] ||
     previous.meta.timeSig[1] !== next.meta.timeSig[1] ||
-    previous.tracks.length !== next.tracks.length
+    previous.tracks.length !== next.tracks.length ||
+    previous.automation.length !== next.automation.length
   ) {
     return true;
   }
@@ -551,6 +576,18 @@ function hasBackgroundLayoutChanged(
     const before = previous.tracks[index];
     const after = next.tracks[index];
     if (!before || !after || before.id !== after.id || before.height !== after.height) {
+      return true;
+    }
+  }
+  for (let index = 0; index < next.automation.length; index += 1) {
+    const before = previous.automation[index];
+    const after = next.automation[index];
+    if (
+      !before ||
+      !after ||
+      before.id !== after.id ||
+      before.target.trackId !== after.target.trackId
+    ) {
       return true;
     }
   }

@@ -1,4 +1,6 @@
-export const MISSING_SAMPLE_LABEL = "샘플 없음";
+import { t } from "@/i18n";
+
+export const MISSING_SAMPLE_LABEL = t("timeline.missingSample");
 
 export interface MissingSampleRect {
   x: number;

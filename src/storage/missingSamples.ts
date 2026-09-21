@@ -1,4 +1,5 @@
 import type { Project } from "@/model/project";
+import { t } from "@/i18n";
 import { hasSample, putSample, sha256 } from "./opfs";
 
 export interface MissingSampleDependencies {
@@ -111,12 +112,12 @@ export async function persistRelinkCandidate(
     return { status: "mismatch", candidate };
   }
   if (!candidate.expectedSampleId) {
-    throw new Error("Choose the missing sample reference to replace.");
+    throw new Error(t("samples.chooseReference"));
   }
 
   const storedSampleId = await dependencies.storeFile(candidate.file, candidate.file.name);
   if (storedSampleId !== candidate.actualSampleId) {
-    throw new Error("The selected file changed while it was being linked.");
+    throw new Error(t("samples.fileChangedDuringLink"));
   }
   return {
     status: "linked",

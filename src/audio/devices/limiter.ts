@@ -1,7 +1,16 @@
 import type { AudioDevice, Param } from "./types";
+import { t } from "@/i18n";
 
 export const LIMITER_PARAMS: readonly Param[] = [
-  { id: "threshold", label: "Threshold", min: -24, max: 0, default: -1, scale: "linear", unit: "dB" },
+  {
+    id: "threshold",
+    label: t("device.param.threshold"),
+    min: -24,
+    max: 0,
+    default: -1,
+    scale: "linear",
+    unit: "dB",
+  },
 ];
 
 export function createLimiter(ctx: BaseAudioContext): AudioDevice {
@@ -38,7 +47,11 @@ export function createLimiter(ctx: BaseAudioContext): AudioDevice {
     input,
     output,
     params: [...LIMITER_PARAMS],
-    set: (id, v) => { values[id] = v; apply(false); },
+    automationParams: { threshold: comp.threshold },
+    set: (id, v) => {
+      values[id] = v;
+      apply(false);
+    },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
       dry.gain.setTargetAtTime(b ? 1 : 0, ctx.currentTime, 0.008);

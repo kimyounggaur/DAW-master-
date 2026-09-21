@@ -6,11 +6,13 @@ import { currentGeneration } from "./playbackSession";
 import { scheduleDedupe } from "./scheduleDedupe";
 import { addProducer, type ScheduleSegmentContext } from "./scheduler";
 import { registerVoice } from "./voiceManager";
+import { buildCountInClicks } from "./recording/math";
 
 export interface ScheduledMetronomeClick {
   readonly oscillator: OscillatorNode;
   readonly gain: GainNode;
   readonly endsAt: number;
+  readonly cancel: () => void;
 }
 
 function isRealtimeContext(ctx: BaseAudioContext): ctx is AudioContext {
@@ -55,7 +57,33 @@ export function scheduleMetronomeClick(
     gain.disconnect();
     throw error;
   }
-  return { oscillator, gain, endsAt };
+  return {
+    oscillator,
+    gain,
+    endsAt,
+    cancel: () => voice?.stop(),
+  };
+}
+
+/** Schedule a standalone count-in without changing the user's metronome setting. */
+export function scheduleCountInMetronome(options: {
+  readonly ctx: AudioContext;
+  readonly destination: AudioNode;
+  readonly startCtxTime: number;
+  readonly bars: 1 | 2;
+  readonly timeSig: readonly [number, number];
+  readonly bpm: number;
+  readonly sessionId: string;
+}): ScheduledMetronomeClick[] {
+  return buildCountInClicks(options).map((click, index) =>
+    scheduleMetronomeClick(
+      options.ctx,
+      options.destination,
+      click.when,
+      click.accent,
+      `record-count-in:${options.sessionId}:${index}`,
+    ),
+  );
 }
 
 function scheduleRealtimeClick(
@@ -80,13 +108,7 @@ function scheduleRealtimeClick(
   if (!token) return;
 
   try {
-    scheduleMetronomeClick(
-      ctx,
-      destination,
-      when,
-      accent,
-      `${loopCycle}:${beatKey}`,
-    );
+    scheduleMetronomeClick(ctx, destination, when, accent, `${loopCycle}:${beatKey}`);
   } catch (error) {
     scheduleDedupe.release(token);
     throw error;
@@ -99,12 +121,7 @@ export function installMetronome(): () => void {
   if (installedCleanup) return installedCleanup;
 
   const unsubscribeProducer = addProducer(
-    (
-      fromBeat,
-      toBeat,
-      beatToCtxTime,
-      segment?: Readonly<ScheduleSegmentContext>,
-    ) => {
+    (fromBeat, toBeat, beatToCtxTime, segment?: Readonly<ScheduleSegmentContext>) => {
       const ctx = engine.ctx;
       const destination = engine.bus;
       if (!ctx || !destination || !useTransportStore.getState().metronomeOn) return;

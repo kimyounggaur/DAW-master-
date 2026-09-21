@@ -16,6 +16,8 @@ export interface AudioDevice {
   input: GainNode;
   output: GainNode;
   params: Param[];
+  /** Native AudioParams that are safe to schedule without coupled side effects. */
+  automationParams: Readonly<Record<string, AudioParam>>;
   set: (id: string, value: number) => void;
   get: (id: string) => number;
   setBypass: (bypass: boolean) => void;

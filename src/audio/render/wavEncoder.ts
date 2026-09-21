@@ -4,22 +4,16 @@ import {
   type WavChannelPayload,
   type WavEncodingOptions,
 } from "./wavCodec";
-import {
-  normalizeChannelsInPlace,
-  type NormalizeTargetDb,
-  type PeakAnalysis,
-} from "./postProcess";
+import { normalizeChannelsInPlace, type NormalizeTargetDb, type PeakAnalysis } from "./postProcess";
 
 export { encodeWavChannels } from "./wavCodec";
-export type {
-  WavBitDepth,
-  WavChannelPayload,
-  WavEncodingOptions,
-} from "./wavCodec";
+export type { WavBitDepth, WavChannelPayload, WavEncodingOptions } from "./wavCodec";
 
 export interface WavWorkerOptions extends Omit<WavEncodingOptions, "random"> {
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /** Reject instead of running the CPU-heavy codec on the UI thread. */
+  requireWorker?: boolean;
 }
 
 export interface ProcessAndEncodeWavOptions extends WavWorkerOptions {
@@ -122,10 +116,7 @@ function makeWorkerCodecOptions(options: WorkerRunOptions): WorkerCodecOptions {
   return codecOptions;
 }
 
-function runSynchronously(
-  buffer: AudioBuffer,
-  options: WorkerRunOptions,
-): EncodedResult {
+function runSynchronously(buffer: AudioBuffer, options: WorkerRunOptions): EncodedResult {
   const payload = copyAudioBufferChannels(buffer);
   let appliedGain = 1;
   let analysis: PeakAnalysis | undefined;
@@ -135,26 +126,18 @@ function runSynchronously(
   };
 
   if (options.analyzeTruePeak) {
-    const processed = normalizeChannelsInPlace(
-      payload.channels,
-      options.normalize,
-      (fraction) => report(fraction * 0.75),
+    const processed = normalizeChannelsInPlace(payload.channels, options.normalize, (fraction) =>
+      report(fraction * 0.75),
     );
     appliedGain = processed.appliedGain;
     analysis = processed.analysis;
   }
 
-  const encoded = encodeWavChannels(
-    payload,
-    options,
-    (fraction) => {
-      const mapped = options.analyzeTruePeak ? 0.75 + fraction * 0.25 : fraction;
-      report(mapped);
-    },
-  );
-  return analysis
-    ? { buffer: encoded, appliedGain, analysis }
-    : { buffer: encoded, appliedGain };
+  const encoded = encodeWavChannels(payload, options, (fraction) => {
+    const mapped = options.analyzeTruePeak ? 0.75 + fraction * 0.25 : fraction;
+    report(mapped);
+  });
+  return analysis ? { buffer: encoded, appliedGain, analysis } : { buffer: encoded, appliedGain };
 }
 
 /**
@@ -162,12 +145,12 @@ function runSynchronously(
  * buffer are transferred rather than cloned. Every settle path removes the
  * abort listener, detaches message handlers, and terminates the worker.
  */
-function runEncoderWorker(
-  buffer: AudioBuffer,
-  options: WorkerRunOptions,
-): Promise<EncodedResult> {
+function runEncoderWorker(buffer: AudioBuffer, options: WorkerRunOptions): Promise<EncodedResult> {
   if (options.signal?.aborted) return Promise.reject(abortError());
   if (typeof Worker === "undefined") {
+    if (options.requireWorker) {
+      return Promise.reject(new Error("WAV encoding requires a Web Worker."));
+    }
     return Promise.resolve().then(() => {
       if (options.signal?.aborted) throw abortError();
       return runSynchronously(buffer, options);
@@ -176,10 +159,10 @@ function runEncoderWorker(
 
   let worker: Worker;
   try {
-    worker = new Worker(
-      new URL("../../workers/wavEncoder.worker.ts", import.meta.url),
-      { type: "module", name: "flowdaw-wav-encoder" },
-    );
+    worker = new Worker(new URL("../../workers/wavEncoder.worker.ts", import.meta.url), {
+      type: "module",
+      name: "flowdaw-wav-encoder",
+    });
   } catch (error) {
     return Promise.reject(
       error instanceof Error ? error : new Error("Unable to start the WAV encoder worker."),
@@ -284,6 +267,27 @@ export async function encodeWavInWorker(
     analyzeTruePeak: false,
   });
   return new Blob([result.buffer], { type: "audio/wav" });
+}
+
+/**
+ * Encode already de-interleaved capture data through the same disposable WAV
+ * worker. Channel data is copied before transfer so caller-owned take buffers
+ * are never detached by the worker boundary.
+ */
+export function encodeWavChannelsInWorker(
+  payload: Readonly<WavChannelPayload>,
+  options: WavWorkerOptions = {},
+): Promise<Blob> {
+  const view = {
+    numberOfChannels: payload.channels.length,
+    sampleRate: payload.sampleRate,
+    getChannelData: (channel: number): Float32Array => {
+      const data = payload.channels[channel];
+      if (!data) throw new RangeError(`channel ${channel} is out of range`);
+      return data;
+    },
+  } as Pick<AudioBuffer, "numberOfChannels" | "sampleRate" | "getChannelData">;
+  return encodeWavInWorker(view as AudioBuffer, options);
 }
 
 /**

@@ -1,10 +1,6 @@
 import { engine } from "./engine";
 import type { AudioClock } from "./clock";
-import {
-  loopAwareBeatAt,
-  reanchor,
-  type TimelineLoop,
-} from "./timeline";
+import { loopAwareBeatAt, reanchor, type TimelineLoop } from "./timeline";
 
 export type PositionListener = (beat: number) => void;
 export type PositionDiscontinuity =
@@ -50,11 +46,7 @@ function notify(beat: number): void {
   for (const listener of listeners) listener(beat);
 }
 
-function notifyDiscontinuity(
-  reason: PositionDiscontinuity,
-  ctxTime: number,
-  beat: number,
-): void {
+function notifyDiscontinuity(reason: PositionDiscontinuity, ctxTime: number, beat: number): void {
   const event = Object.freeze({ reason, ctxTime, beat });
   for (const listener of discontinuityListeners) listener(event);
 }
@@ -119,6 +111,22 @@ export function setPositionPlaying(
   reanchor(ctxTime, frozenBeat, bpm);
   notify(frozenBeat);
   notifyDiscontinuity(isPlaying ? "play" : stoppedReason, ctxTime, frozenBeat);
+}
+
+/**
+ * Start playback from a context-time anchor chosen by an audio operation.
+ * Recording uses this to align the arrangement with the exact Worklet frame
+ * after a count-in even if the JavaScript timer fires a little late.
+ */
+export function setPositionPlayingAt(ctxTime: number, beat: number): void {
+  const nextCtxTime = Number.isFinite(ctxTime) ? Math.max(0, ctxTime) : now();
+  const nextBeat = safeBeat(beat);
+  playing = true;
+  frozenBeat = nextBeat;
+  reanchor(nextCtxTime, nextBeat, bpm);
+  const presentedBeat = currentBeatAt(now());
+  notify(presentedBeat);
+  notifyDiscontinuity("play", nextCtxTime, nextBeat);
 }
 
 /** @internal Preserve the current beat while changing the tempo anchor. */

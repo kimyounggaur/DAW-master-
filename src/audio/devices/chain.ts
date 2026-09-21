@@ -1,9 +1,6 @@
 import { engine } from "../engine";
 import { useProjectStore } from "@/state/projectStore";
-import {
-  getOrCreateTrackNode,
-  type TrackNode,
-} from "../tracks/trackGraph";
+import { getOrCreateTrackNode, type TrackNode } from "../tracks/trackGraph";
 import { createDevice, DEVICE_KINDS } from "./registry";
 import type { AudioDevice } from "./types";
 import type { DeviceState } from "@/model/track";
@@ -81,17 +78,10 @@ function holdAtTime(param: AudioParam, time: number): void {
 function fadeTo(chain: ChainState, value: number): void {
   const now = chain.ctx.currentTime;
   holdAtTime(chain.transition.gain, now);
-  chain.transition.gain.linearRampToValueAtTime(
-    value,
-    now + DEVICE_REWIRE_FADE_SECONDS,
-  );
+  chain.transition.gain.linearRampToValueAtTime(value, now + DEVICE_REWIRE_FADE_SECONDS);
 }
 
-function applyDeviceState(
-  chain: ChainState,
-  spec: DeviceState,
-  record: DeviceRecord,
-): void {
+function applyDeviceState(chain: ChainState, spec: DeviceState, record: DeviceRecord): void {
   const previous = chain.applied.get(spec.id);
   for (const param of record.device.params) {
     const value = spec.params[param.id];
@@ -107,10 +97,7 @@ function applyDeviceState(
   });
 }
 
-function applyMatchingDeviceStates(
-  chain: ChainState,
-  specs: readonly DeviceState[],
-): void {
+function applyMatchingDeviceStates(chain: ChainState, specs: readonly DeviceState[]): void {
   for (const spec of specs) {
     const record = chain.devices.get(spec.id);
     if (record?.kind === spec.kind) applyDeviceState(chain, spec, record);
@@ -154,12 +141,13 @@ function commitPendingRewire(trackId: string, chain: ChainState): void {
 
   for (const spec of specs) {
     const existing = previousDevices.get(spec.id);
-    const record = existing?.kind === spec.kind
-      ? existing
-      : (() => {
-          const device = createDevice(spec.kind, chain.ctx);
-          return device ? { kind: spec.kind, device } : null;
-        })();
+    const record =
+      existing?.kind === spec.kind
+        ? existing
+        : (() => {
+            const device = createDevice(spec.kind, chain.ctx);
+            return device ? { kind: spec.kind, device } : null;
+          })();
     if (!record) continue;
     nextDevices.set(spec.id, record);
     const prior = chain.applied.get(spec.id);
@@ -185,17 +173,10 @@ function commitPendingRewire(trackId: string, chain: ChainState): void {
   const now = chain.ctx.currentTime;
   chain.transition.gain.cancelScheduledValues(now);
   chain.transition.gain.setValueAtTime(0, now);
-  chain.transition.gain.linearRampToValueAtTime(
-    1,
-    now + DEVICE_REWIRE_FADE_SECONDS,
-  );
+  chain.transition.gain.linearRampToValueAtTime(1, now + DEVICE_REWIRE_FADE_SECONDS);
 }
 
-function scheduleRewire(
-  trackId: string,
-  chain: ChainState,
-  specs: DeviceState[],
-): void {
+function scheduleRewire(trackId: string, chain: ChainState, specs: DeviceState[]): void {
   chain.pendingSpecs = specs;
   if (chain.rewireTimer !== null) return;
   fadeTo(chain, 0);
@@ -299,6 +280,19 @@ export function disposeAllTrackDevices(): void {
   for (const trackId of [...chains.keys()]) disposeTrackDevices(trackId);
 }
 
+export function getDeviceAutomationParam(
+  trackId: string,
+  deviceId: string,
+  paramId: string,
+): AudioParam | null {
+  return chains.get(trackId)?.devices.get(deviceId)?.device.automationParams[paramId] ?? null;
+}
+
+export function getSchedulableDeviceParamIds(trackId: string, deviceId: string): readonly string[] {
+  const record = chains.get(trackId)?.devices.get(deviceId);
+  return record ? Object.keys(record.device.automationParams) : [];
+}
+
 export function syncAllDevices(): void {
   const tracks = useProjectStore.getState().project.tracks;
   const wanted = new Set(tracks.map((track) => track.id));
@@ -310,10 +304,7 @@ export function syncAllDevices(): void {
 
 function deviceReferences(): Map<string, readonly DeviceState[]> {
   return new Map(
-    useProjectStore.getState().project.tracks.map((track) => [
-      track.id,
-      track.devices,
-    ]),
+    useProjectStore.getState().project.tracks.map((track) => [track.id, track.devices]),
   );
 }
 

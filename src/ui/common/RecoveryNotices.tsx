@@ -9,6 +9,7 @@ import {
 import { useMissingSamplesStore } from "@/state/missingSamplesStore";
 import { useProjectStore } from "@/state/projectStore";
 import { useRecoveryNoticeStore } from "@/state/recoveryNoticeStore";
+import { t } from "@/i18n";
 import s from "./RecoveryNotices.module.css";
 
 export function useStoragePressure(): StoragePressure | null {
@@ -57,7 +58,7 @@ export function SampleRecoveryBanner() {
   };
 
   return (
-    <section className={s.notice} role="alert" aria-label="누락된 샘플">
+    <section className={s.notice} role="alert" aria-label={t("recovery.missingSamples")}>
       <div className={s.noticeLine}>
         <AlertTriangle className={s.warningIcon} aria-hidden="true" />
         <button
@@ -66,10 +67,10 @@ export function SampleRecoveryBanner() {
           onClick={() => inputRef.current?.click()}
           disabled={checking || linking}
         >
-          누락된 샘플 {missingIds.length}개 — 찾아보기
+          {t("recovery.browseMissingSamples", { count: missingIds.length })}
         </button>
-        {checking ? <span className={s.detail}>확인 중…</span> : null}
-        {linking ? <span className={s.detail}>연결 중…</span> : null}
+        {checking ? <span className={s.detail}>{t("recovery.checking")}</span> : null}
+        {linking ? <span className={s.detail}>{t("recovery.linking")}</span> : null}
         <input
           ref={inputRef}
           className={s.hiddenInput}
@@ -81,16 +82,20 @@ export function SampleRecoveryBanner() {
       </div>
 
       {mismatch ? (
-        <div className={s.mismatch} role="alertdialog" aria-label="샘플 해시 불일치">
+        <div
+          className={s.mismatch}
+          role="alertdialog"
+          aria-label={t("recovery.hashMismatch")}
+        >
           <FolderOpen size={16} aria-hidden="true" />
           <div className={s.mismatchCopy}>
-            <strong>선택한 파일의 SHA-256이 일치하지 않습니다.</strong>
+            <strong>{t("recovery.hashMismatchDescription")}</strong>
             <span>
               {mismatch.file.name} · {mismatch.actualSampleId.slice(0, 12)}…
             </span>
           </div>
           <label className={s.targetLabel}>
-            교체할 참조
+            {t("recovery.referenceToReplace")}
             <select
               value={mismatch.expectedSampleId}
               onChange={(event) => setMismatchTarget(event.currentTarget.value)}
@@ -109,13 +114,13 @@ export function SampleRecoveryBanner() {
             onClick={() => void confirmManualRelink()}
             disabled={linking}
           >
-            수동 연결
+            {t("recovery.manualLink")}
           </button>
           <button
             type="button"
             className={s.iconButton}
             onClick={dismissMismatch}
-            aria-label="해시 불일치 닫기"
+            aria-label={t("recovery.closeHashMismatch")}
           >
             <X size={15} aria-hidden="true" />
           </button>
@@ -132,15 +137,15 @@ export function MigrationRecoveryNotice() {
   if (issues.length === 0) return null;
 
   return (
-    <section className={s.notice} role="status" aria-label="프로젝트 복구 내역">
+    <section className={s.notice} role="status" aria-label={t("recovery.migrationDetails")}>
       <div className={s.noticeLine}>
         <AlertTriangle className={s.warningIcon} aria-hidden="true" />
-        <strong>프로젝트 복구 중 유실된 항목 {issues.length}개</strong>
+        <strong>{t("recovery.migrationLossCount", { count: issues.length })}</strong>
         <button
           type="button"
           className={s.iconButton}
           onClick={dismiss}
-          aria-label="복구 내역 닫기"
+          aria-label={t("recovery.closeMigrationDetails")}
         >
           <X size={15} aria-hidden="true" />
         </button>
@@ -173,20 +178,22 @@ export function RecoveryCandidateNotice() {
   };
 
   return (
-    <section className={s.notice} role="alert" aria-label="자동 복구">
+    <section className={s.notice} role="alert" aria-label={t("recovery.automatic")}>
       <div className={s.noticeLine}>
         <RotateCcw className={s.recoveryIcon} aria-hidden="true" />
         <div className={s.grow}>
-          <strong>마지막 세션이 비정상 종료되었습니다. 복구하시겠습니까?</strong>
+          <strong>{t("recovery.abnormalExitQuestion")}</strong>
           <span className={s.detail}>
-            {new Date(candidate.snapshotAt).toLocaleString("ko-KR")} 리비전
+            {t("recovery.revisionAt", {
+              date: new Date(candidate.snapshotAt).toLocaleString("ko-KR"),
+            })}
           </span>
         </div>
         <button type="button" className={s.primaryButton} onClick={restore}>
-          복구
+          {t("recovery.restore")}
         </button>
         <button type="button" className={s.secondaryButton} onClick={dismiss}>
-          무시
+          {t("recovery.ignore")}
         </button>
       </div>
     </section>
@@ -205,11 +212,11 @@ export function StoragePressureWarning() {
   if (!pressure?.overThreshold || dismissed) return null;
 
   return (
-    <section className={s.notice} role="status" aria-label="저장소 용량 경고">
+    <section className={s.notice} role="status" aria-label={t("storage.capacityWarning")}>
       <div className={s.noticeLine}>
         <HardDrive className={s.warningIcon} aria-hidden="true" />
         <div className={s.grow}>
-          <strong>저장소 사용량이 80%를 초과했습니다.</strong>
+          <strong>{t("storage.overEightyPercent")}</strong>
           <span className={s.detail}>
             {formatBytes(pressure.usageBytes ?? 0)} / {formatBytes(pressure.quotaBytes ?? 0)}
           </span>
@@ -218,7 +225,7 @@ export function StoragePressureWarning() {
           type="button"
           className={s.iconButton}
           onClick={() => setDismissed(true)}
-          aria-label="저장소 경고 닫기"
+          aria-label={t("storage.closeWarning")}
         >
           <X size={15} aria-hidden="true" />
         </button>

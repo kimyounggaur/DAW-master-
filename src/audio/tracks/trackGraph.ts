@@ -3,6 +3,11 @@ import type { Track } from "@/model/track";
 import { useProjectStore } from "@/state/projectStore";
 import { buildValidSendPlan } from "./routingRules";
 import { computeEffectiveMute } from "./soloState";
+import {
+  automationTargetKey,
+  type AutomationLane,
+  type AutomationTarget,
+} from "@/model/automation";
 
 export interface TrackNode {
   input: GainNode;
@@ -19,7 +24,10 @@ export interface TrackNode {
 interface SendNode {
   readonly sourceTrackId: string;
   readonly targetTrackId: string;
+  /** User/automation controlled send level. */
   readonly gain: GainNode;
+  /** Independent mute/solo safety gate. */
+  readonly gate: GainNode;
   preFader: boolean;
 }
 
@@ -77,15 +85,8 @@ function ensureNode(trackId: string, ctx: AudioContext): TrackNode {
   return node;
 }
 
-function connectMainRoute(
-  track: Track,
-  node: TrackNode,
-  masterNode: TrackNode | null,
-): void {
-  const target =
-    track.type === "master"
-      ? engine.master
-      : masterNode?.input ?? engine.master;
+function connectMainRoute(track: Track, node: TrackNode, masterNode: TrackNode | null): void {
+  const target = track.type === "master" ? engine.master : (masterNode?.input ?? engine.master);
   if (!target) return;
 
   const previous = mainRouteTargets.get(track.id);
@@ -100,11 +101,13 @@ function destroySendNode(key: string, send: SendNode): void {
   const tap = send.preFader ? source?.preFaderTap : source?.postFaderTap;
   if (tap) safelyDisconnect(tap, send.gain);
   safelyDisconnect(send.gain);
+  safelyDisconnect(send.gate);
   sendNodes.delete(key);
 }
 
 function syncSendRoutes(
   tracks: readonly Track[],
+  automation: readonly AutomationLane[],
   effectiveMutes: ReadonlyMap<string, boolean>,
   ctx: AudioContext,
 ): void {
@@ -125,24 +128,23 @@ function syncSendRoutes(
     let send = sendNodes.get(key);
     if (!send) {
       const gain = ctx.createGain();
-      gain.gain.value = 0;
+      const gate = ctx.createGain();
+      gain.gain.value = dbToLinear(Math.max(-60, Math.min(12, route.amountDb)));
+      gate.gain.value = 0;
       const tap = route.preFader ? source.preFaderTap : source.postFaderTap;
       tap.connect(gain);
-      gain.connect(target.input);
+      gain.connect(gate).connect(target.input);
       send = {
         sourceTrackId: route.sourceTrackId,
         targetTrackId: route.targetTrackId,
         gain,
+        gate,
         preFader: route.preFader,
       };
       sendNodes.set(key, send);
     } else if (send.preFader !== route.preFader) {
-      const previousTap = send.preFader
-        ? source.preFaderTap
-        : source.postFaderTap;
-      const nextTap = route.preFader
-        ? source.preFaderTap
-        : source.postFaderTap;
+      const previousTap = send.preFader ? source.preFaderTap : source.postFaderTap;
+      const nextTap = route.preFader ? source.preFaderTap : source.postFaderTap;
       safelyDisconnect(previousTap, send.gain);
       nextTap.connect(send.gain);
       send.preFader = route.preFader;
@@ -150,15 +152,26 @@ function syncSendRoutes(
 
     // Muted-by-user or muted-by-solo sources must not leak through a pre-fader
     // send into an otherwise audible bus.
-    const amount = effectiveMutes.get(route.sourceTrackId)
-      ? 0
-      : dbToLinear(Math.max(-60, Math.min(12, route.amountDb)));
-    send.gain.gain.setTargetAtTime(amount, ctx.currentTime, 0.01);
+    const sourceTrack = tracks.find((track) => track.id === route.sourceTrackId);
+    const sendIndex =
+      sourceTrack?.mixer.sends.findIndex(
+        (candidate) => candidate.targetTrackId === route.targetTrackId,
+      ) ?? -1;
+    if (!isAutomated(automation, { kind: "trackSend", trackId: route.sourceTrackId, sendIndex })) {
+      const amount = dbToLinear(Math.max(-60, Math.min(12, route.amountDb)));
+      send.gain.gain.setTargetAtTime(amount, ctx.currentTime, 0.01);
+    }
+    send.gate.gain.setTargetAtTime(
+      effectiveMutes.get(route.sourceTrackId) ? 0 : 1,
+      ctx.currentTime,
+      0.01,
+    );
   }
 }
 
 function syncMixerValues(
   tracks: readonly Track[],
+  automation: readonly AutomationLane[],
   effectiveMutes: ReadonlyMap<string, boolean>,
   ctx: AudioContext,
 ): void {
@@ -168,20 +181,14 @@ function syncMixerValues(
     const volumeDb = Number.isFinite(track.mixer.volumeDb)
       ? Math.max(-60, Math.min(12, track.mixer.volumeDb))
       : 0;
-    const pan = Number.isFinite(track.mixer.pan)
-      ? Math.max(-1, Math.min(1, track.mixer.pan))
-      : 0;
-    node.gain.gain.setTargetAtTime(
-      dbToLinear(volumeDb),
-      ctx.currentTime,
-      0.01,
-    );
-    node.pan.pan.setTargetAtTime(pan, ctx.currentTime, 0.01);
-    node.output.gain.setTargetAtTime(
-      effectiveMutes.get(track.id) ? 0 : 1,
-      ctx.currentTime,
-      0.01,
-    );
+    const pan = Number.isFinite(track.mixer.pan) ? Math.max(-1, Math.min(1, track.mixer.pan)) : 0;
+    if (!isAutomated(automation, { kind: "trackVolume", trackId: track.id })) {
+      node.gain.gain.setTargetAtTime(dbToLinear(volumeDb), ctx.currentTime, 0.01);
+    }
+    if (!isAutomated(automation, { kind: "trackPan", trackId: track.id })) {
+      node.pan.pan.setTargetAtTime(pan, ctx.currentTime, 0.01);
+    }
+    node.output.gain.setTargetAtTime(effectiveMutes.get(track.id) ? 0 : 1, ctx.currentTime, 0.01);
   }
 
   const master = tracks.find((track) => track.type === "master");
@@ -192,7 +199,8 @@ function syncMixerValues(
 export function syncAll(): void {
   const ctx = engine.ctx;
   if (!ctx || !engine.master) return;
-  const tracks = useProjectStore.getState().project.tracks;
+  const project = useProjectStore.getState().project;
+  const tracks = project.tracks;
   const trackIds = new Set(tracks.map((track) => track.id));
 
   for (const [trackId, node] of nodes) {
@@ -207,7 +215,7 @@ export function syncAll(): void {
     : tracks;
   for (const track of orderedTracks) ensureNode(track.id, ctx);
 
-  const masterNode = masterTrack ? nodes.get(masterTrack.id) ?? null : null;
+  const masterNode = masterTrack ? (nodes.get(masterTrack.id) ?? null) : null;
   engine.routeBusTo(masterNode?.input ?? null);
   routedMasterTrackId = masterTrack?.id ?? null;
   for (const track of tracks) {
@@ -216,8 +224,15 @@ export function syncAll(): void {
   }
 
   const effectiveMutes = computeEffectiveMute(tracks);
-  syncSendRoutes(tracks, effectiveMutes, ctx);
-  syncMixerValues(tracks, effectiveMutes, ctx);
+  syncSendRoutes(tracks, project.automation, effectiveMutes, ctx);
+  syncMixerValues(tracks, project.automation, effectiveMutes, ctx);
+}
+
+function isAutomated(automation: readonly AutomationLane[], target: AutomationTarget): boolean {
+  const key = automationTargetKey(target);
+  return automation.some(
+    (lane) => lane.points.length > 0 && automationTargetKey(lane.target) === key,
+  );
 }
 
 export function getOrCreateTrackNode(trackId: string): TrackNode | null {
@@ -232,19 +247,17 @@ export function getTrackNode(trackId: string): TrackNode | null {
   return nodes.get(trackId) ?? null;
 }
 
-export function getSendGainNode(
-  sourceTrackId: string,
-  targetTrackId: string,
-): GainNode | null {
+export function getSendGainNode(sourceTrackId: string, targetTrackId: string): GainNode | null {
   return sendNodes.get(sendKey(sourceTrackId, targetTrackId))?.gain ?? null;
+}
+
+export function getSendGateNode(sourceTrackId: string, targetTrackId: string): GainNode | null {
+  return sendNodes.get(sendKey(sourceTrackId, targetTrackId))?.gate ?? null;
 }
 
 export function destroyTrackNode(trackId: string): void {
   for (const [key, send] of [...sendNodes]) {
-    if (
-      send.sourceTrackId === trackId ||
-      send.targetTrackId === trackId
-    ) {
+    if (send.sourceTrackId === trackId || send.targetTrackId === trackId) {
       destroySendNode(key, send);
     }
   }
@@ -283,18 +296,10 @@ type MixerSnapshot = ReadonlyMap<
 >;
 
 function takeMixerSnapshot(tracks: readonly Track[]): MixerSnapshot {
-  return new Map(
-    tracks.map((track) => [
-      track.id,
-      { type: track.type, mixer: track.mixer },
-    ]),
-  );
+  return new Map(tracks.map((track) => [track.id, { type: track.type, mixer: track.mixer }]));
 }
 
-function mixerSnapshotsMatch(
-  previous: MixerSnapshot,
-  next: MixerSnapshot,
-): boolean {
+function mixerSnapshotsMatch(previous: MixerSnapshot, next: MixerSnapshot): boolean {
   if (previous.size !== next.size) return false;
   for (const [trackId, value] of previous) {
     const candidate = next.get(trackId);
@@ -306,9 +311,7 @@ function mixerSnapshotsMatch(
 }
 
 export function subscribeMixerSync(): () => void {
-  let previous = takeMixerSnapshot(
-    useProjectStore.getState().project.tracks,
-  );
+  let previous = takeMixerSnapshot(useProjectStore.getState().project.tracks);
   const unsubProject = useProjectStore.subscribe((state) => {
     const next = takeMixerSnapshot(state.project.tracks);
     if (mixerSnapshotsMatch(previous, next)) return;

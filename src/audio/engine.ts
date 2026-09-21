@@ -1,3 +1,5 @@
+import { t } from "@/i18n";
+
 type Cleanup = () => void;
 
 class Engine {
@@ -20,7 +22,7 @@ class Engine {
       return;
     }
     const Ctx = (window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext);
-    if (!Ctx) throw new Error("Web Audio API not supported");
+    if (!Ctx) throw new Error(t("audio.webAudioUnsupported"));
     const ctx = new Ctx({ latencyHint: "interactive" });
     const master = ctx.createGain();
     master.gain.value = 1;

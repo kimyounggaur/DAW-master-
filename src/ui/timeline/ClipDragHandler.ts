@@ -6,6 +6,7 @@ import { getPositionBeats, seek } from "@/audio/positionBus";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore, type SnapValue } from "@/state/uiStore";
+import { t } from "@/i18n";
 import type { TimelineCanvas, HitResult, TimelineGhostOverlay } from "./TimelineCanvas";
 import { buildLayout, HEADER_W, RULER_H, xToBeat } from "./timelineGeom";
 import {
@@ -258,12 +259,13 @@ export function findClipsInMarquee(
   endBeat: number,
   startContentY: number,
   endContentY: number,
+  expandedAutomationLaneIds: ReadonlySet<string> = new Set(),
 ): string[] {
   const beatMin = Math.min(startBeat, endBeat);
   const beatMax = Math.max(startBeat, endBeat);
   const yMin = Math.min(startContentY, endContentY);
   const yMax = Math.max(startContentY, endContentY);
-  const layout = buildLayout(project);
+  const layout = buildLayout(project, expandedAutomationLaneIds);
   const result: string[] = [];
 
   for (const track of project.tracks) {
@@ -501,7 +503,7 @@ export function attachClipDragHandler(
       const snapshot = snapshotClip(clip);
       if (pressed.hit.handle !== "body" && pressed.pointerType !== "touch") {
         ensureSelectedForDrag(clip);
-        useHistoryStore.getState().beginGroup("클립 길이 조정");
+        useHistoryStore.getState().beginGroup(t("history.clipResize"));
         canvas.style.cursor = "ew-resize";
         return {
           kind: "resizing",
@@ -526,7 +528,9 @@ export function attachClipDragHandler(
         const selected = project.clips[id];
         return selected ? [snapshotClip(selected)] : [];
       });
-      useHistoryStore.getState().beginGroup(pressed.duplicate ? "클립 복제 이동" : "클립 이동");
+      useHistoryStore
+        .getState()
+        .beginGroup(pressed.duplicate ? t("history.clipDuplicateMove") : t("history.clipMove"));
       canvas.style.cursor = "grabbing";
       return {
         kind: "moving",
@@ -547,7 +551,7 @@ export function attachClipDragHandler(
       const track = project.tracks.find((candidate) => candidate.id === trackId);
       const clipType = track ? clipTypeForTrack(track.type) : null;
       if (pressed.createRequested && clipType) {
-        useHistoryStore.getState().beginGroup("클립 생성");
+        useHistoryStore.getState().beginGroup(t("history.clipCreate"));
         canvas.style.cursor = "crosshair";
         return {
           kind: "creating",
@@ -823,6 +827,7 @@ export function attachClipDragHandler(
       xToBeat(Math.max(HEADER_W, state.currentX), ui.zoomX, ui.scrollX),
       state.startY + ui.scrollY,
       state.currentY + ui.scrollY,
+      ui.expandedAutomationLaneIds,
     );
     if (!state.additive && state.startTrackId) ui.selectTrack(state.startTrackId);
     ui.selectClips(ids, state.additive ? "add" : "replace");
@@ -854,7 +859,7 @@ export function attachClipDragHandler(
       if (!track || !type) return;
       const ui = useUiStore.getState();
       const startBeat = snapBeat(Math.max(0, hit.beat), ui.snap, project.meta.timeSig);
-      useHistoryStore.getState().beginGroup("클립 생성");
+      useHistoryStore.getState().beginGroup(t("history.clipCreate"));
       const clipId = useProjectStore
         .getState()
         .addClip(track.id, type, startBeat, project.meta.timeSig[0]);
@@ -955,15 +960,16 @@ function toGhosts(
   placements: readonly ClipPlacement[],
   invalid: boolean,
 ): TimelineGhostOverlay[] {
-  return placements.map((placement) => ({
-    trackId: placement.trackId,
-    startBeat: placement.startBeat,
-    lengthBeats: placement.lengthBeats,
-    color: `${
-      project.tracks.find((track) => track.id === placement.trackId)?.color ?? "#2dd4bf"
-    }44`,
-    invalid,
-  }));
+  return placements.map((placement) => {
+    const trackColor = project.tracks.find((track) => track.id === placement.trackId)?.color;
+    return {
+      trackId: placement.trackId,
+      startBeat: placement.startBeat,
+      lengthBeats: placement.lengthBeats,
+      ...(trackColor ? { color: `${trackColor}44` } : {}),
+      invalid,
+    };
+  });
 }
 
 function resolveEdgeBeat(

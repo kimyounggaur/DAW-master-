@@ -10,6 +10,7 @@ import {
   setPositionBpm,
   setPositionLoop,
   setPositionPlaying,
+  setPositionPlayingAt,
 } from "./positionBus";
 
 type Cleanup = () => void;
@@ -58,12 +59,7 @@ export function startTransportClock(clock: AudioClock = engineClock): Cleanup {
 
   const initialTransport = useTransportStore.getState();
   const initialBpm = useProjectStore.getState().project.meta.bpm;
-  configurePositionBus(
-    clock,
-    initialBpm,
-    initialTransport.loop,
-    initialTransport.isPlaying,
-  );
+  configurePositionBus(clock, initialBpm, initialTransport.loop, initialTransport.isPlaying);
 
   unsubTransport = useTransportStore.subscribe((state, previous) => {
     if (
@@ -75,7 +71,11 @@ export function startTransportClock(clock: AudioClock = engineClock): Cleanup {
     }
     if (state.commandRevision !== previous.commandRevision) {
       if (state.lastCommand === "play") {
-        setPositionPlaying(true);
+        if (state.playAnchor) {
+          setPositionPlayingAt(state.playAnchor.ctxTime, state.playAnchor.beat);
+        } else {
+          setPositionPlaying(true);
+        }
       } else if (state.lastCommand === "pause") {
         setPositionPlaying(false, undefined, "pause");
       } else {

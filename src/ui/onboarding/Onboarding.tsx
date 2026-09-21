@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
 import { useUiStore } from "@/state/uiStore";
+import { t } from "@/i18n";
 import { TEMPLATES, buildTemplate, type TemplateKind } from "./templates";
 import s from "./Onboarding.module.css";
 
@@ -41,7 +42,10 @@ export function Onboarding() {
     if (kind !== "empty") {
       const proj = buildTemplate(kind);
       useProjectStore.getState().loadProject(proj);
-      useUiStore.getState().showToast(`${TEMPLATES.find((t) => t.id === kind)?.name} 템플릿 로드`, "success");
+      useUiStore.getState().showToast(
+        t("onboarding.loaded", { name: TEMPLATES.find((item) => item.id === kind)?.name ?? "" }),
+        "success",
+      );
     }
     setOpen(false);
   };
@@ -58,9 +62,9 @@ export function Onboarding() {
       {open && (
         <div className={s.overlay}>
           <div className={s.dialog}>
-            <h2 className={s.title}>FlowDAW에 오신 걸 환영해요</h2>
+            <h2 className={s.title}>{t("onboarding.welcome")}</h2>
             <p className={s.subtitle}>
-              어떤 음악을 만들고 싶으세요? 템플릿을 고르면 드럼·베이스·코드가 미리 깔린 채로 시작합니다.
+              {t("onboarding.question")}
             </p>
             <div className={s.cards}>
               {TEMPLATES.map((t) => (
@@ -75,17 +79,19 @@ export function Onboarding() {
               ))}
             </div>
             <div className={s.actions}>
-              <span>언제든 + Demo Drums 버튼으로 시작할 수도 있어요.</span>
-              <button className={s.skip} onClick={skip}>스킵</button>
+              <span>{t("onboarding.demoHint")}</span>
+              <button className={s.skip} onClick={skip}>
+                {t("onboarding.skip")}
+              </button>
             </div>
           </div>
         </div>
       )}
       {coach === "play" && !open && (
-        <div className={`${s.coach} ${s.play}`}>↑ Play를 눌러 들어보세요</div>
+        <div className={`${s.coach} ${s.play}`}>{t("onboarding.playCoach")}</div>
       )}
       {coach === "clip" && !open && (
-        <div className={`${s.coach} ${s.clip}`}>↓ 클립을 더블클릭해 편집해 보세요</div>
+        <div className={`${s.coach} ${s.clip}`}>{t("onboarding.clipCoach")}</div>
       )}
     </>
   );

@@ -3,13 +3,15 @@ import { useProjectStore } from "@/state/projectStore";
 import { StepSequencer } from "@/ui/stepSequencer/StepSequencer";
 import { PianoRoll } from "@/ui/pianoRoll/PianoRoll";
 import { DeviceChain } from "@/ui/inspector/DeviceChain";
+import { AutomationEditor } from "@/ui/automation/AutomationEditor";
+import { t } from "@/i18n";
 import s from "./BottomPanel.module.css";
 
 const TABS: { id: BottomTab; label: string }[] = [
-  { id: "device", label: "디바이스 체인" },
-  { id: "pattern", label: "패턴 에디터" },
-  { id: "piano", label: "피아노 롤" },
-  { id: "automation", label: "오토메이션" },
+  { id: "device", label: t("editor.deviceChain") },
+  { id: "pattern", label: t("editor.pattern") },
+  { id: "piano", label: t("editor.pianoRoll") },
+  { id: "automation", label: t("editor.automation") },
 ];
 
 interface BottomPanelProps {
@@ -29,7 +31,7 @@ export function BottomPanel({ embedded = false }: BottomPanelProps) {
     return (
       <div className={s.root}>
         <div className={s.tabs}>
-          <span className={s.tab}>축소됨</span>
+          <span className={s.tab}>{t("editor.collapsed")}</span>
           <div className={s.spacer} />
           <button
             className={s.collapse}
@@ -37,7 +39,7 @@ export function BottomPanel({ embedded = false }: BottomPanelProps) {
             aria-expanded="false"
             onClick={() => setVisible(true)}
           >
-            펼치기 ▴
+            {t("editor.expand")}
           </button>
         </div>
       </div>
@@ -47,7 +49,7 @@ export function BottomPanel({ embedded = false }: BottomPanelProps) {
   return (
     <div className={`${s.root} ${embedded ? s.embedded : ""}`}>
       <div className={s.tabs}>
-        <div className={s.tabList} role="tablist" aria-label="클립 편집기">
+        <div className={s.tabList} role="tablist" aria-label={t("editor.region")}>
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -70,7 +72,7 @@ export function BottomPanel({ embedded = false }: BottomPanelProps) {
             aria-expanded="true"
             onClick={() => setVisible(false)}
           >
-            접기 ▾
+            {t("editor.collapse")}
           </button>
         ) : null}
       </div>
@@ -85,17 +87,15 @@ export function BottomPanel({ embedded = false }: BottomPanelProps) {
           (clip && clip.type === "pattern" ? (
             <StepSequencer clipId={clip.id} />
           ) : (
-            <div className={s.placeholder}>패턴 클립을 선택하세요</div>
+            <div className={s.placeholder}>{t("editor.selectPattern")}</div>
           ))}
         {tab === "piano" &&
           (clip && clip.type === "midi" ? (
             <PianoRoll clipId={clip.id} />
           ) : (
-            <div className={s.placeholder}>MIDI 클립을 선택하세요</div>
+            <div className={s.placeholder}>{t("editor.selectMidi")}</div>
           ))}
-        {tab === "automation" ? (
-          <div className={s.placeholder}>오토메이션은 Phase 2에서 추가됩니다</div>
-        ) : null}
+        {tab === "automation" ? <AutomationEditor /> : null}
       </div>
     </div>
   );

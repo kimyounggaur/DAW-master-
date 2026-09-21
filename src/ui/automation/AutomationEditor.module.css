@@ -1,0 +1,145 @@
+.root {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(120px, 1fr) auto;
+  gap: 8px;
+  padding: 10px;
+  color: var(--fg-0);
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.addPointButton {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg-1);
+}
+.header select,
+.curveSelect select {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg-0);
+}
+.lanes {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.laneTab {
+  display: flex;
+  flex: 0 0 auto;
+}
+.laneButton,
+.activeLane,
+.removeLane {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  background: var(--bg-1);
+  color: var(--fg-1);
+}
+.activeLane {
+  border-color: var(--accent-2);
+  color: var(--fg-0);
+}
+.removeLane {
+  color: var(--danger);
+}
+.automationBadge {
+  margin-left: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.graphWrap {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(120px, 1fr) auto;
+  gap: 4px;
+}
+.graph {
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+  border: 1px solid var(--border);
+  background: var(--bg-0);
+  touch-action: none;
+}
+.curve {
+  fill: none;
+  stroke: var(--accent-2);
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+.point,
+.pointSelected {
+  fill: var(--fg-0);
+  stroke: var(--bg-0);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+}
+.pointSelected {
+  fill: var(--accent);
+  stroke: var(--fg-0);
+}
+.pointList {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+.pointButton,
+.selectedPointButton {
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-size: 10px;
+}
+.selectedPointButton {
+  border-color: var(--accent);
+  color: var(--fg-0);
+  text-decoration: underline;
+}
+.curveSelect {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--fg-1);
+}
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--fg-2);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .laneButton,
+  .activeLane,
+  .removeLane,
+  .pointButton,
+  .selectedPointButton {
+    min-height: 44px;
+  }
+  .headerActions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .addPointButton {
+    min-height: 44px;
+  }
+}

@@ -2,6 +2,9 @@ import s from "@/ui/layout/RightInspector.module.css";
 import type { AudioClip, Clip } from "@/model/clip";
 import { useProjectStore } from "@/state/projectStore";
 import { primarySelectedClipId, useUiStore } from "@/state/uiStore";
+import { t } from "@/i18n";
+import { DEVICE_LABELS } from "@/audio/devices/registry";
+import type { Track } from "@/model/track";
 
 const AUDIO_GAIN_DB_MIN = -60;
 const AUDIO_GAIN_DB_MAX = 12;
@@ -21,6 +24,10 @@ function updateBoundedNumber(
 ): void {
   if (!Number.isFinite(value)) return;
   update(clamp(value, min, max));
+}
+
+function trackTypeLabel(type: Track["type"]): string {
+  return t(`track.type.${type}`);
 }
 
 export function Inspector() {
@@ -43,13 +50,13 @@ function ProjectInspector() {
 
   return (
     <>
-      <div className={s.section}>프로젝트</div>
+      <div className={s.section}>{t("inspector.project")}</div>
       <div className={s.row}>
-        <label>제목</label>
+        <label>{t("inspector.title")}</label>
         <span>{project.meta.title}</span>
       </div>
       <div className={s.row}>
-        <label>BPM</label>
+        <label>{t("inspector.bpm")}</label>
         <input
           type="number"
           min={20}
@@ -59,19 +66,19 @@ function ProjectInspector() {
         />
       </div>
       <div className={s.row}>
-        <label>박자</label>
+        <label>{t("inspector.timeSignature")}</label>
         <span>
           {project.meta.timeSig[0]}/{project.meta.timeSig[1]}
         </span>
       </div>
       <div className={s.row}>
-        <label>조성</label>
+        <label>{t("inspector.key")}</label>
         <span>
           {project.meta.key.tonic} {project.meta.key.scale}
         </span>
       </div>
       <div className={s.row}>
-        <label>길이(마디)</label>
+        <label>{t("inspector.lengthBars")}</label>
         <input
           type="number"
           min={4}
@@ -81,11 +88,11 @@ function ProjectInspector() {
         />
       </div>
       <div className={s.row}>
-        <label>트랙 수</label>
+        <label>{t("inspector.trackCount")}</label>
         <span>{project.tracks.length}</span>
       </div>
       <div className={s.placeholder} style={{ marginTop: 16 }}>
-        트랙이나 클립을 선택하면 여기에 옵션이 나타납니다.
+        {t("inspector.selectionHint")}
       </div>
     </>
   );
@@ -94,31 +101,31 @@ function ProjectInspector() {
 function TrackInspector({ trackId }: { trackId: string }) {
   const track = useProjectStore((st) => st.project.tracks.find((t) => t.id === trackId));
   const renameTrack = useProjectStore((st) => st.renameTrack);
-  if (!track) return <div className={s.placeholder}>트랙을 찾지 못했습니다</div>;
+  if (!track) return <div className={s.placeholder}>{t("inspector.trackNotFound")}</div>;
 
   return (
     <>
-      <div className={s.section}>트랙</div>
+      <div className={s.section}>{t("inspector.track")}</div>
       <div className={s.row}>
-        <label>이름</label>
+        <label>{t("inspector.name")}</label>
         <input value={track.name} onChange={(e) => renameTrack(track.id, e.target.value)} />
       </div>
       <div className={s.row}>
-        <label>타입</label>
-        <span>{track.type}</span>
+        <label>{t("inspector.type")}</label>
+        <span>{trackTypeLabel(track.type)}</span>
       </div>
       <div className={s.row}>
-        <label>색</label>
+        <label>{t("inspector.color")}</label>
         <span style={{ display: "inline-block", width: 14, height: 14, background: track.color, borderRadius: 3 }} />
       </div>
-      <div className={s.section}>디바이스 체인</div>
+      <div className={s.section}>{t("editor.deviceChain")}</div>
       {track.devices.length === 0 ? (
-        <div className={s.placeholder}>이펙트가 없습니다</div>
+        <div className={s.placeholder}>{t("inspector.noEffects")}</div>
       ) : (
         track.devices.map((d) => (
           <div key={d.id} className={s.card}>
             <div className={s.cardHeader}>
-              <span className={s.title}>{d.kind}</span>
+              <span className={s.title}>{DEVICE_LABELS[d.kind] ?? d.kind}</span>
             </div>
           </div>
         ))
@@ -133,19 +140,19 @@ function ClipInspector({ clipId }: { clipId: string }) {
   const resizeClip = useProjectStore((st) => st.resizeClip);
   const updateClip = useProjectStore((st) => st.updateClip);
 
-  if (!clip) return <div className={s.placeholder}>클립을 찾지 못했습니다</div>;
+  if (!clip) return <div className={s.placeholder}>{t("inspector.clipNotFound")}</div>;
 
   const update = (patch: Partial<Clip>) => updateClip(clip.id, patch);
 
   return (
     <>
-      <div className={s.section}>클립 ({clip.type})</div>
+      <div className={s.section}>{t("inspector.clipType", { type: clip.type })}</div>
       <div className={s.row}>
-        <label htmlFor="clip-name">이름</label>
+        <label htmlFor="clip-name">{t("inspector.name")}</label>
         <input id="clip-name" value={clip.name} onChange={(e) => update({ name: e.target.value })} />
       </div>
       <div className={s.row}>
-        <label htmlFor="clip-start-beat">시작 비트</label>
+        <label htmlFor="clip-start-beat">{t("inspector.startBeat")}</label>
         <input
           id="clip-start-beat"
           type="number"
@@ -156,7 +163,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
         />
       </div>
       <div className={s.row}>
-        <label htmlFor="clip-length-beats">길이 비트</label>
+        <label htmlFor="clip-length-beats">{t("inspector.lengthBeats")}</label>
         <input
           id="clip-length-beats"
           type="number"
@@ -167,7 +174,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
         />
       </div>
       <div className={s.row}>
-        <label htmlFor="clip-loop">반복</label>
+        <label htmlFor="clip-loop">{t("inspector.loop")}</label>
         <input
           id="clip-loop"
           type="checkbox"
@@ -193,9 +200,9 @@ function AudioClipControls({
 
   return (
     <>
-      <div className={s.section}>오디오</div>
+      <div className={s.section}>{t("inspector.audio")}</div>
       <div className={s.row}>
-        <label htmlFor="audio-clip-gain">게인 (dB)</label>
+        <label htmlFor="audio-clip-gain">{t("inspector.gainDb")}</label>
         <input
           id="audio-clip-gain"
           type="number"
@@ -214,7 +221,7 @@ function AudioClipControls({
         />
       </div>
       <div className={s.row}>
-        <label htmlFor="audio-clip-offset">소스 오프셋 (비트)</label>
+        <label htmlFor="audio-clip-offset">{t("inspector.sourceOffset")}</label>
         <input
           id="audio-clip-offset"
           type="number"
@@ -233,7 +240,7 @@ function AudioClipControls({
         />
       </div>
       <div className={s.row}>
-        <label htmlFor="audio-clip-fade-in">페이드 인 (비트)</label>
+        <label htmlFor="audio-clip-fade-in">{t("inspector.fadeIn")}</label>
         <input
           id="audio-clip-fade-in"
           type="number"
@@ -252,7 +259,7 @@ function AudioClipControls({
         />
       </div>
       <div className={s.row}>
-        <label htmlFor="audio-clip-fade-out">페이드 아웃 (비트)</label>
+        <label htmlFor="audio-clip-fade-out">{t("inspector.fadeOut")}</label>
         <input
           id="audio-clip-fade-out"
           type="number"
@@ -271,7 +278,7 @@ function AudioClipControls({
         />
       </div>
       <div className={s.row}>
-        <label htmlFor="audio-clip-pitch">피치 (반음)</label>
+        <label htmlFor="audio-clip-pitch">{t("inspector.pitch")}</label>
         <input
           id="audio-clip-pitch"
           type="number"
@@ -291,7 +298,7 @@ function AudioClipControls({
         />
       </div>
       <p id="audio-clip-pitch-note" className={s.notice} role="note">
-        피치는 Varispeed 방식으로 적용되어 재생 길이도 함께 변합니다. 타임 스트레치는 포함되지 않습니다.
+        {t("inspector.varispeedNotice")}
       </p>
     </>
   );

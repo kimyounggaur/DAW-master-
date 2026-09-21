@@ -21,4 +21,16 @@ export default defineConfig(({ command }) => ({
   worker: {
     format: "es",
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom", "react-dom/client"],
+          "state-vendor": ["zustand", "immer"],
+          "archive-vendor": ["fflate"],
+          "icon-vendor": ["lucide-react"],
+        },
+      },
+    },
+  },
 }));

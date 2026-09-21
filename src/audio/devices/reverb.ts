@@ -1,4 +1,5 @@
 import type { AudioDevice, Param } from "./types";
+import { t } from "@/i18n";
 import {
   generateReverbIrData,
   getCachedReverbIr,
@@ -11,9 +12,9 @@ import {
 } from "./reverbIr";
 
 export const REVERB_PARAMS: readonly Param[] = [
-  { id: "preset", label: "Preset", min: 0, max: 2, default: 1, scale: "linear" },
-  { id: "size", label: "Size", min: 0.2, max: 3.0, default: 1.0, scale: "linear", unit: "s" },
-  { id: "mix", label: "Mix", min: 0, max: 1, default: 0.3, scale: "linear" },
+  { id: "preset", label: t("device.param.preset"), min: 0, max: 2, default: 1, scale: "linear" },
+  { id: "size", label: t("device.param.size"), min: 0.2, max: 3.0, default: 1.0, scale: "linear", unit: "s" },
+  { id: "mix", label: t("device.param.mix"), min: 0, max: 1, default: 0.3, scale: "linear" },
 ];
 
 interface PendingWorkerRequest {
@@ -39,10 +40,10 @@ function stopWorker(reason = new Error("Reverb IR worker stopped")): void {
 
 function getWorker(): Worker {
   if (worker) return worker;
-  const nextWorker = new Worker(
-    new URL("../../workers/irGenerator.worker.ts", import.meta.url),
-    { type: "module", name: "flowdaw-reverb-ir" },
-  );
+  const nextWorker = new Worker(new URL("../../workers/irGenerator.worker.ts", import.meta.url), {
+    type: "module",
+    name: "flowdaw-reverb-ir",
+  });
   nextWorker.onmessage = (event: MessageEvent<ReverbIrWorkerResponse>): void => {
     const pending = pendingRequests.get(event.data.id);
     if (!pending) return;
@@ -92,10 +93,7 @@ function requestWorkerIr(spec: ReverbIrSpec): Promise<ReverbIrData> {
 
 function canUseWorker(ctx: BaseAudioContext): boolean {
   if (typeof Worker === "undefined") return false;
-  if (
-    typeof OfflineAudioContext !== "undefined" &&
-    ctx instanceof OfflineAudioContext
-  ) {
+  if (typeof OfflineAudioContext !== "undefined" && ctx instanceof OfflineAudioContext) {
     return false;
   }
   // `startRendering` is also a reliable fallback for prefixed Safari offline
@@ -143,11 +141,7 @@ export function createReverb(ctx: BaseAudioContext): AudioDevice {
   };
 
   const applyImpulse = (): void => {
-    const spec = makeReverbIrSpec(
-      values.preset ?? 1,
-      values.size ?? 1,
-      ctx.sampleRate,
-    );
+    const spec = makeReverbIrSpec(values.preset ?? 1, values.size ?? 1, ctx.sampleRate);
     if (requestedImpulseKey === spec.key) return;
     requestedImpulseKey = spec.key;
     impulseRevision += 1;
@@ -188,6 +182,7 @@ export function createReverb(ctx: BaseAudioContext): AudioDevice {
     input,
     output,
     params: [...REVERB_PARAMS],
+    automationParams: {},
     set: (id, value) => {
       if (disposed || values[id] === value) return;
       values[id] = value;

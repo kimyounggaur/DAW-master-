@@ -1,12 +1,13 @@
 import { useProjectStore } from "@/state/projectStore";
 import type { AudioDevice, AudioDeviceFactoryOptions, Param } from "./types";
 import { beatsToSeconds } from "@/model/time";
+import { t } from "@/i18n";
 
 export const DELAY_PARAMS: readonly Param[] = [
-  { id: "timeMs", label: "Time", min: 1, max: 2000, default: 250, scale: "linear", unit: "ms" },
-  { id: "sync", label: "Sync", min: 0, max: 3, default: 0, scale: "linear" }, // 0=off, 1=1/4, 2=1/8, 3=1/16
-  { id: "feedback", label: "Feedback", min: 0, max: 0.95, default: 0.4, scale: "linear" },
-  { id: "mix", label: "Mix", min: 0, max: 1, default: 0.3, scale: "linear" },
+  { id: "timeMs", label: t("device.param.time"), min: 1, max: 2000, default: 250, scale: "linear", unit: "ms" },
+  { id: "sync", label: t("device.param.sync"), min: 0, max: 3, default: 0, scale: "linear" }, // 0=off, 1=1/4, 2=1/8, 3=1/16
+  { id: "feedback", label: t("device.param.feedback"), min: 0, max: 0.95, default: 0.4, scale: "linear" },
+  { id: "mix", label: t("device.param.mix"), min: 0, max: 1, default: 0.3, scale: "linear" },
 ];
 
 export function createDelay(
@@ -56,16 +57,24 @@ export function createDelay(
     write(fb.gain, values.feedback ?? 0.4, immediate);
     applyMix(immediate);
   };
+  const applyDelayTime = (immediate: boolean) => {
+    const sync = Math.round(values.sync ?? 0);
+    let time = (values.timeMs ?? 250) / 1000;
+    if (sync > 0) {
+      const beats = sync === 1 ? 1 : sync === 2 ? 0.5 : 0.25;
+      time = beatsToSeconds(beats, observedBpm);
+    }
+    write(delay.delayTime, Math.max(0.001, time), immediate);
+  };
   apply(true);
 
-  const followProjectTempo =
-    options.followProjectTempo ?? options.bpm === undefined;
+  const followProjectTempo = options.followProjectTempo ?? options.bpm === undefined;
   const unsubProject = followProjectTempo
     ? useProjectStore.subscribe((state) => {
         const nextBpm = state.project.meta.bpm;
         if (nextBpm === observedBpm) return;
         observedBpm = nextBpm;
-        if (Math.round(values.sync ?? 0) > 0) apply(false);
+        if (Math.round(values.sync ?? 0) > 0) applyDelayTime(false);
       })
     : () => undefined;
 
@@ -74,7 +83,13 @@ export function createDelay(
     input,
     output,
     params: [...DELAY_PARAMS],
-    set: (id, v) => { values[id] = v; apply(false); },
+    automationParams: { feedback: fb.gain },
+    set: (id, v) => {
+      values[id] = v;
+      if (id === "timeMs" || id === "sync") applyDelayTime(false);
+      else if (id === "feedback") write(fb.gain, values.feedback ?? 0.4, false);
+      else if (id === "mix") applyMix(false);
+    },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
       bypassed = b;

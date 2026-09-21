@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
+import { resetRecordingRuntime, useRecordingStore } from "@/state/recordingStore";
 import { Mixer } from "@/ui/mixer/Mixer";
 import { makeProject } from "../helpers/makeProject";
 
@@ -22,6 +23,7 @@ describe("mixer routing controls", () => {
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
+    resetRecordingRuntime();
     useProjectStore.setState({
       project: makeProject({
         tracks: [
@@ -133,5 +135,19 @@ describe("mixer routing controls", () => {
       useProjectStore.getState().project.tracks.find((track) => track.id === "source")?.mixer
         .volumeDb,
     ).toBe(0);
+  });
+
+  it("locks the channel record-arm control while audio recording is active", () => {
+    act(() => useRecordingStore.setState({ phase: "recording" }));
+    const arm = container.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Source 녹음 대기"]',
+    );
+
+    expect(arm?.disabled).toBe(true);
+    expect(arm?.title).toBe("녹음 중에는 녹음 대기 상태를 변경할 수 없습니다.");
+    act(() => arm?.click());
+    expect(
+      useProjectStore.getState().project.tracks.find((track) => track.id === "source")?.mixer.armed,
+    ).toBe(false);
   });
 });

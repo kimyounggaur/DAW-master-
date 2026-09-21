@@ -117,6 +117,25 @@ describe("audio export UI", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
+  it("closes when the backdrop receives a pointer interaction", () => {
+    const onClose = vi.fn();
+    act(() => root.render(<ExportDialog open onClose={onClose} />));
+    const backdrop = container.firstElementChild;
+
+    act(() =>
+      backdrop?.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 1,
+          pointerType: "touch",
+        }),
+      ),
+    );
+
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("passes range and codec options, downloads, then revokes the object URL", async () => {
     act(() => root.render(<ExportDialog open onClose={vi.fn()} />));
     const selects = [...container.querySelectorAll("select")];

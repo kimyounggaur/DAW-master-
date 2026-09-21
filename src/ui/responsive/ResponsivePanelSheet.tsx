@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type PointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { t } from "@/i18n";
 import s from "./ResponsivePanelSheet.module.css";
 
 interface ResponsivePanelSheetProps {
@@ -71,7 +72,12 @@ export function ResponsivePanelSheet({
       >
         <header className={s.header}>
           <h2 id={titleId}>{title}</h2>
-          <button ref={closeRef} type="button" onClick={onClose} aria-label={`${title} 닫기`}>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label={t("responsive.closePanel", { title })}
+          >
             <X size={18} aria-hidden="true" />
           </button>
         </header>

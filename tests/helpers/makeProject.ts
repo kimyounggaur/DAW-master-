@@ -210,7 +210,7 @@ export function makeProject(options: MakeProjectOptions = {}): Project {
 
   return {
     id: options.id ?? "project-1",
-    version: 2,
+    version: 3,
     meta: {
       title: options.title ?? "Test Project",
       bpm: options.bpm ?? 120,
@@ -224,5 +224,6 @@ export function makeProject(options: MakeProjectOptions = {}): Project {
     scenes: [{ id: "scene-1", name: "Scene 1" }],
     arrangement: { lengthBars: options.lengthBars ?? 32 },
     markers: [],
+    automation: [],
   };
 }

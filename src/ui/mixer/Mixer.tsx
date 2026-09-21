@@ -2,6 +2,7 @@ import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { ChannelStrip } from "./ChannelStrip";
 import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
+import { t } from "@/i18n";
 import s from "./Mixer.module.css";
 
 const PERF_ENABLED = isPerfOverlayEnabled();
@@ -26,9 +27,9 @@ export function Mixer() {
     <div className={s.root}>
       <div className={s.toolbar}>
         <button type="button" className={s.addBus} onClick={createBus}>
-          + Bus
+          {t("mixer.addBus")}
         </button>
-        <span className={s.toolbarHint}>Pre/Post send와 Master 출력을 여기서 조절합니다.</span>
+        <span className={s.toolbarHint}>{t("mixer.routingHint")}</span>
       </div>
       <div className={s.strips}>
         {nonMaster.map((track) => (

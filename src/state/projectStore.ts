@@ -4,9 +4,19 @@ import type { Project, ProjectMeta } from "@/model/project";
 import type { Send, Track, TrackType, TrackMixer } from "@/model/track";
 import type { Clip, MidiClip, PatternClip, AudioClip } from "@/model/clip";
 import type { Note, Step } from "@/model/note";
+import {
+  automationTargetKey,
+  normalizeAutomationPoints,
+  type AutomationLane,
+  type AutomationPoint,
+  type AutomationTarget,
+} from "@/model/automation";
 import { newId } from "@/lib/id";
 import { wouldCreateCycle } from "@/audio/tracks/routingRules";
+import { getSchedulableDeviceParams } from "@/audio/devices/registry";
 import { useUiStore } from "@/state/uiStore";
+import { useHistoryStore } from "@/state/historyStore";
+import { t } from "@/i18n";
 
 const TRACK_COLORS: Record<TrackType, string> = {
   audio: "#3b82f6",
@@ -80,30 +90,75 @@ function validateSendRoute(
   const source = tracks.find((track) => track.id === sourceTrackId);
   const target = tracks.find((track) => track.id === targetTrackId);
 
-  if (!source || !target) return "Send 라우팅을 만들 트랙을 찾지 못했습니다.";
-  if (source.type === "master") return "Master 트랙에서는 send를 만들 수 없습니다.";
-  if (sourceTrackId === targetTrackId) return "트랙을 자기 자신에게 send할 수 없습니다.";
+  if (!source || !target) return t("routing.trackNotFound");
+  if (source.type === "master") return t("routing.masterSource");
+  if (sourceTrackId === targetTrackId) return t("routing.self");
   if (target.type !== "bus" && target.type !== "master") {
-    return "Send 대상은 bus 또는 master 트랙이어야 합니다.";
+    return t("routing.invalidTarget");
   }
   if (
     source.mixer.sends.some(
       (send, index) => index !== ignoredSendIndex && send.targetTrackId === targetTrackId,
     )
   ) {
-    return "같은 대상의 send가 이미 있습니다.";
+    return t("routing.duplicate");
   }
 
   const cycleTracks =
     ignoredSendIndex >= 0 ? withoutSendAt(tracks, sourceTrackId, ignoredSendIndex) : tracks;
   if (wouldCreateCycle(cycleTracks, sourceTrackId, targetTrackId)) {
-    return "피드백 순환 라우팅은 만들 수 없습니다.";
+    return t("routing.cycle");
   }
   return null;
 }
 
 function showRoutingError(message: string): void {
   useUiStore.getState().showToast(message, "error");
+}
+
+function isAutomationTargetAvailable(
+  tracks: readonly Track[],
+  target: Readonly<AutomationTarget>,
+): boolean {
+  const track = tracks.find((candidate) => candidate.id === target.trackId);
+  if (!track) return false;
+  if (target.kind === "trackVolume" || target.kind === "trackPan") return true;
+  if (target.kind === "trackSend") {
+    return (
+      Number.isInteger(target.sendIndex) &&
+      (target.sendIndex ?? -1) >= 0 &&
+      (target.sendIndex ?? -1) < track.mixer.sends.length
+    );
+  }
+  if (!("deviceId" in target)) return false;
+  const device = track.devices.find((candidate) => candidate.id === target.deviceId);
+  return Boolean(
+    device && getSchedulableDeviceParams(device.kind).some((param) => param.id === target.paramId),
+  );
+}
+
+function removesTarget(
+  lane: Readonly<AutomationLane>,
+  target: Readonly<AutomationTarget>,
+): boolean {
+  return lane.points.length > 0 && automationTargetKey(lane.target) === automationTargetKey(target);
+}
+
+function confirmAutomationRemoval(target: Readonly<AutomationTarget>): boolean {
+  const confirmer =
+    typeof window !== "undefined" && typeof window.confirm === "function"
+      ? window.confirm.bind(window)
+      : (globalThis as { confirm?: (message: string) => boolean }).confirm;
+  if (!confirmer) return true;
+  const label =
+    target.kind === "trackVolume"
+      ? t("automation.removal.trackVolume")
+      : target.kind === "trackPan"
+        ? t("automation.removal.trackPan")
+        : target.kind === "trackSend"
+          ? t("automation.removal.sendLevel")
+          : t("automation.removal.deviceParameter");
+  return confirmer(t("automation.removalConfirm", { target: label }));
 }
 
 export function trackAcceptsClip(track: Readonly<Track>, clip: Readonly<Clip>): boolean {
@@ -171,7 +226,7 @@ function emptyProject(): Project {
   };
   return {
     id: newId(),
-    version: 2,
+    version: 3,
     meta,
     tracks: [createMetronomeTrack(), createMaster()],
     clips: {},
@@ -187,6 +242,7 @@ function emptyProject(): Project {
     ],
     arrangement: { lengthBars: 32 },
     markers: [],
+    automation: [],
   };
 }
 
@@ -205,11 +261,7 @@ export interface ProjectState {
   renameTrack: (id: string, name: string) => void;
   updateTrackMixer: (id: string, patch: Partial<TrackMixer>) => void;
   addSend: (sourceTrackId: string, targetTrackId: string, options?: AddSendOptions) => boolean;
-  updateSend: (
-    sourceTrackId: string,
-    targetTrackId: string,
-    patch: Partial<Send>,
-  ) => boolean;
+  updateSend: (sourceTrackId: string, targetTrackId: string, patch: Partial<Send>) => boolean;
   removeSend: (sourceTrackId: string, targetTrackId: string) => void;
   setBpm: (bpm: number) => void;
   setKey: (tonic: import("@/model/project").Pitch, scale: import("@/model/project").Scale) => void;
@@ -228,11 +280,7 @@ export interface ProjectState {
   deleteClips: (ids: readonly string[]) => void;
   updateClips: (updates: ReadonlyArray<ClipUpdate>) => void;
   duplicateClips: (ids: readonly string[], options?: DuplicateClipsOptions) => string[];
-  moveClipsToTrack: (
-    ids: readonly string[],
-    targetTrackId: string,
-    beatDelta?: number,
-  ) => boolean;
+  moveClipsToTrack: (ids: readonly string[], targetTrackId: string, beatDelta?: number) => boolean;
   splitClip: (clipId: string, atBeat: number) => void;
   updateClip: (clipId: string, patch: Partial<Clip>) => void;
   setClipNotes: (clipId: string, notes: Note[]) => void;
@@ -245,6 +293,16 @@ export interface ProjectState {
   setDeviceBypass: (trackId: string, deviceId: string, bypass: boolean) => void;
   setInstrument: (trackId: string, deviceKind: string) => void;
   setInstrumentParam: (trackId: string, param: string, value: number) => void;
+  removeAutomationForManualControl: (target: AutomationTarget) => boolean;
+  addAutomationLane: (
+    target: AutomationTarget,
+    points?: readonly AutomationPoint[],
+  ) => string | null;
+  removeAutomationLane: (laneId: string) => void;
+  setAutomationLanePoints: (laneId: string, points: readonly AutomationPoint[]) => void;
+  upsertAutomationPoint: (laneId: string, point: AutomationPoint, previousBeat?: number) => void;
+  removeAutomationPoint: (laneId: string, beat: number) => void;
+  setAutomationPointCurve: (laneId: string, beat: number, curve: AutomationPoint["curve"]) => void;
 }
 
 export const useProjectStore = create<ProjectState>()((set, get) => ({
@@ -292,8 +350,24 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         for (const clipId of t.timelineClips) delete s.project.clips[clipId];
         for (const clipId of t.launcherSlots) if (clipId) delete s.project.clips[clipId];
         for (const track of s.project.tracks) {
+          const removedSendIndexes = new Set(
+            track.mixer.sends.flatMap((send, index) => (send.targetTrackId === id ? [index] : [])),
+          );
           track.mixer.sends = track.mixer.sends.filter((send) => send.targetTrackId !== id);
+          if (removedSendIndexes.size > 0) {
+            s.project.automation = s.project.automation.flatMap((lane) => {
+              if (lane.target.kind !== "trackSend" || lane.target.trackId !== track.id) {
+                return [lane];
+              }
+              const sendIndex = lane.target.sendIndex ?? -1;
+              if (removedSendIndexes.has(sendIndex)) return [];
+              lane.target.sendIndex =
+                sendIndex - [...removedSendIndexes].filter((v) => v < sendIndex).length;
+              return [lane];
+            });
+          }
         }
+        s.project.automation = s.project.automation.filter((lane) => lane.target.trackId !== id);
         s.project.meta.updatedAt = Date.now();
       }),
     ),
@@ -306,7 +380,16 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       }),
     ),
 
-  updateTrackMixer: (id, patch) =>
+  updateTrackMixer: (id, patch) => {
+    const automatedTargets: AutomationTarget[] = [];
+    if (patch.volumeDb !== undefined) automatedTargets.push({ kind: "trackVolume", trackId: id });
+    if (patch.pan !== undefined) automatedTargets.push({ kind: "trackPan", trackId: id });
+    const lanes = get().project.automation.filter((lane) =>
+      automatedTargets.some((target) => removesTarget(lane, target)),
+    );
+    if (lanes.length > 0 && !confirmAutomationRemoval(lanes[0]!.target)) return;
+    if (lanes.length > 0)
+      useHistoryStore.getState().pushBefore(t("history.automationRemoveForManualEdit"));
     set(
       produce((s: ProjectState) => {
         const t = s.project.tracks.find((x) => x.id === id);
@@ -316,8 +399,14 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const safePatch = { ...patch };
         delete safePatch.sends;
         Object.assign(t.mixer, safePatch);
+        if (lanes.length > 0) {
+          const ids = new Set(lanes.map((lane) => lane.id));
+          s.project.automation = s.project.automation.filter((lane) => !ids.has(lane.id));
+        }
+        s.project.meta.updatedAt = Date.now();
       }),
-    ),
+    );
+  },
 
   addSend: (sourceTrackId, targetTrackId, options = {}) => {
     const tracks = get().project.tracks;
@@ -329,7 +418,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
 
     const amountDb = normalizeSendAmount(options.amountDb ?? -12);
     if (amountDb === null) {
-      showRoutingError("Send 레벨은 유효한 숫자여야 합니다.");
+      showRoutingError(t("routing.invalidLevel"));
       return false;
     }
 
@@ -351,20 +440,23 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
   updateSend: (sourceTrackId, targetTrackId, patch) => {
     const tracks = get().project.tracks;
     const source = tracks.find((track) => track.id === sourceTrackId);
-    const sendIndex = source?.mixer.sends.findIndex(
-      (send) => send.targetTrackId === targetTrackId,
-    );
+    const sendIndex = source?.mixer.sends.findIndex((send) => send.targetTrackId === targetTrackId);
     if (!source || sendIndex === undefined || sendIndex < 0) return false;
     const currentSend = source.mixer.sends[sendIndex];
     if (!currentSend) return false;
+    const automationTarget: AutomationTarget = {
+      kind: "trackSend",
+      trackId: sourceTrackId,
+      sendIndex,
+    };
+    const automatedLane =
+      patch.amountDb === undefined
+        ? undefined
+        : get().project.automation.find((lane) => removesTarget(lane, automationTarget));
+    if (automatedLane && !confirmAutomationRemoval(automationTarget)) return false;
 
     const nextTargetTrackId = patch.targetTrackId ?? targetTrackId;
-    const routeError = validateSendRoute(
-      tracks,
-      sourceTrackId,
-      nextTargetTrackId,
-      sendIndex,
-    );
+    const routeError = validateSendRoute(tracks, sourceTrackId, nextTargetTrackId, sendIndex);
     if (routeError) {
       showRoutingError(routeError);
       return false;
@@ -372,9 +464,12 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
 
     const amountDb = normalizeSendAmount(patch.amountDb ?? currentSend.amountDb);
     if (amountDb === null) {
-      showRoutingError("Send 레벨은 유효한 숫자여야 합니다.");
+      showRoutingError(t("routing.invalidLevel"));
       return false;
     }
+
+    if (automatedLane)
+      useHistoryStore.getState().pushBefore(t("history.automationRemoveForManualEdit"));
 
     set(
       produce((s: ProjectState) => {
@@ -386,6 +481,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         send.targetTrackId = nextTargetTrackId;
         send.amountDb = amountDb;
         if (patch.preFader !== undefined) send.preFader = patch.preFader;
+        if (automatedLane) {
+          s.project.automation = s.project.automation.filter(
+            (lane) => lane.id !== automatedLane.id,
+          );
+        }
         s.project.meta.updatedAt = Date.now();
       }),
     );
@@ -397,11 +497,23 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       produce((s: ProjectState) => {
         const source = s.project.tracks.find((track) => track.id === sourceTrackId);
         if (!source) return;
-        const nextSends = source.mixer.sends.filter(
-          (send) => send.targetTrackId !== targetTrackId,
+        const removedIndex = source.mixer.sends.findIndex(
+          (send) => send.targetTrackId === targetTrackId,
         );
-        if (nextSends.length === source.mixer.sends.length) return;
+        if (removedIndex < 0) return;
+        const nextSends = source.mixer.sends.filter((send) => send.targetTrackId !== targetTrackId);
         source.mixer.sends = nextSends;
+        s.project.automation = s.project.automation.flatMap((lane) => {
+          if (lane.target.kind !== "trackSend" || lane.target.trackId !== sourceTrackId) {
+            return [lane];
+          }
+          const laneIndex = lane.target.sendIndex ?? -1;
+          if (laneIndex === removedIndex) return [];
+          if (laneIndex > removedIndex) {
+            lane.target.sendIndex = laneIndex - 1;
+          }
+          return [lane];
+        });
         s.project.meta.updatedAt = Date.now();
       }),
     ),
@@ -569,10 +681,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           } else if ("lengthBeats" in safePatch) {
             delete safePatch.lengthBeats;
           }
-          if (
-            clip.type === "audio" &&
-            typeof safePatch.offsetBeats === "number"
-          ) {
+          if (clip.type === "audio" && typeof safePatch.offsetBeats === "number") {
             safePatch.offsetBeats = Number.isFinite(safePatch.offsetBeats)
               ? Math.max(0, safePatch.offsetBeats)
               : clip.offsetBeats;
@@ -595,9 +704,10 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     if (sourceClips.length === 0) return [];
 
     const earliestBeat = Math.min(...sourceClips.map((clip) => clip.startBeat));
-    const requestedOffset = options.targetBeat === undefined
-      ? (options.beatOffset ?? 0)
-      : options.targetBeat - earliestBeat;
+    const requestedOffset =
+      options.targetBeat === undefined
+        ? (options.beatOffset ?? 0)
+        : options.targetBeat - earliestBeat;
     const finiteOffset = Number.isFinite(requestedOffset) ? requestedOffset : 0;
     const beatOffset = Math.max(finiteOffset, -earliestBeat);
     const duplicates = sourceClips.map((clip) => {
@@ -727,17 +837,41 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const t = s.project.tracks.find((x) => x.id === trackId);
         if (!t) return;
         t.devices = t.devices.filter((d) => d.id !== deviceId);
+        s.project.automation = s.project.automation.filter(
+          (lane) =>
+            lane.target.kind !== "deviceParam" ||
+            lane.target.trackId !== trackId ||
+            lane.target.deviceId !== deviceId,
+        );
       }),
     ),
 
-  setDeviceParam: (trackId, deviceId, param, value) =>
+  setDeviceParam: (trackId, deviceId, param, value) => {
+    const target: AutomationTarget = {
+      kind: "deviceParam",
+      trackId,
+      deviceId,
+      paramId: param,
+    };
+    const automatedLane = get().project.automation.find((lane) => removesTarget(lane, target));
+    if (automatedLane && !confirmAutomationRemoval(target)) return;
+    if (automatedLane)
+      useHistoryStore.getState().pushBefore(t("history.automationRemoveForManualEdit"));
     set(
       produce((s: ProjectState) => {
         const t = s.project.tracks.find((x) => x.id === trackId);
         const d = t?.devices.find((x) => x.id === deviceId);
-        if (d) d.params[param] = value;
+        if (!d) return;
+        d.params[param] = value;
+        if (automatedLane) {
+          s.project.automation = s.project.automation.filter(
+            (lane) => lane.id !== automatedLane.id,
+          );
+        }
+        s.project.meta.updatedAt = Date.now();
       }),
-    ),
+    );
+  },
 
   setDeviceBypass: (trackId, deviceId, bypass) =>
     set(
@@ -762,6 +896,98 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       produce((s: ProjectState) => {
         const t = s.project.tracks.find((x) => x.id === trackId);
         if (t?.instrument) t.instrument.params[param] = value;
+      }),
+    ),
+
+  removeAutomationForManualControl: (target) => {
+    const lanes = get().project.automation.filter((lane) => removesTarget(lane, target));
+    if (lanes.length === 0) return true;
+    if (!confirmAutomationRemoval(target)) return false;
+    useHistoryStore.getState().pushBefore(t("history.automationRemoveForManualEdit"));
+    const ids = new Set(lanes.map((lane) => lane.id));
+    set(
+      produce((s: ProjectState) => {
+        s.project.automation = s.project.automation.filter((lane) => !ids.has(lane.id));
+        s.project.meta.updatedAt = Date.now();
+      }),
+    );
+    return true;
+  },
+
+  addAutomationLane: (target, points = []) => {
+    const project = get().project;
+    if (!isAutomationTargetAvailable(project.tracks, target)) return null;
+    const key = automationTargetKey(target);
+    const existing = project.automation.find((lane) => automationTargetKey(lane.target) === key);
+    if (existing) return existing.id;
+    const id = newId();
+    useHistoryStore.getState().pushBefore(t("history.automationLaneAdd"));
+    set(
+      produce((s: ProjectState) => {
+        s.project.automation.push({
+          id,
+          target: { ...target },
+          points: normalizeAutomationPoints(points),
+        });
+        s.project.meta.updatedAt = Date.now();
+      }),
+    );
+    return id;
+  },
+
+  removeAutomationLane: (laneId) => {
+    if (!get().project.automation.some((lane) => lane.id === laneId)) return;
+    useHistoryStore.getState().pushBefore(t("history.automationLaneDelete"));
+    set(
+      produce((s: ProjectState) => {
+        s.project.automation = s.project.automation.filter((lane) => lane.id !== laneId);
+        s.project.meta.updatedAt = Date.now();
+      }),
+    );
+  },
+
+  setAutomationLanePoints: (laneId, points) =>
+    set(
+      produce((s: ProjectState) => {
+        const lane = s.project.automation.find((candidate) => candidate.id === laneId);
+        if (!lane) return;
+        lane.points = normalizeAutomationPoints(points);
+        s.project.meta.updatedAt = Date.now();
+      }),
+    ),
+
+  upsertAutomationPoint: (laneId, point, previousBeat) =>
+    set(
+      produce((s: ProjectState) => {
+        const lane = s.project.automation.find((candidate) => candidate.id === laneId);
+        if (!lane) return;
+        const base =
+          previousBeat === undefined
+            ? lane.points
+            : lane.points.filter((candidate) => candidate.beat !== previousBeat);
+        lane.points = normalizeAutomationPoints([...base, point]);
+        s.project.meta.updatedAt = Date.now();
+      }),
+    ),
+
+  removeAutomationPoint: (laneId, beat) =>
+    set(
+      produce((s: ProjectState) => {
+        const lane = s.project.automation.find((candidate) => candidate.id === laneId);
+        if (!lane) return;
+        lane.points = lane.points.filter((point) => point.beat !== beat);
+        s.project.meta.updatedAt = Date.now();
+      }),
+    ),
+
+  setAutomationPointCurve: (laneId, beat, curve) =>
+    set(
+      produce((s: ProjectState) => {
+        const lane = s.project.automation.find((candidate) => candidate.id === laneId);
+        const point = lane?.points.find((candidate) => candidate.beat === beat);
+        if (!point) return;
+        point.curve = curve;
+        s.project.meta.updatedAt = Date.now();
       }),
     ),
 }));

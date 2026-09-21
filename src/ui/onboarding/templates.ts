@@ -3,6 +3,7 @@ import type { Track } from "@/model/track";
 import type { Clip, PatternClip, MidiClip } from "@/model/clip";
 import type { Step } from "@/model/note";
 import { newId } from "@/lib/id";
+import { t } from "@/i18n";
 
 export type TemplateKind = "lofi" | "pop" | "edm" | "kpop" | "empty";
 
@@ -15,11 +16,41 @@ interface TemplateMeta {
 }
 
 export const TEMPLATES: TemplateMeta[] = [
-  { id: "lofi", name: "Lo-fi Beat", description: "90 BPM, A minor, chill 드럼+코드", bpm: 90, key: { tonic: "A", scale: "minor" } },
-  { id: "pop", name: "Pop Loop", description: "110 BPM, C major, 8마디 팝 루프", bpm: 110, key: { tonic: "C", scale: "major" } },
-  { id: "edm", name: "EDM Drop", description: "128 BPM, F minor, 8마디 드롭", bpm: 128, key: { tonic: "F", scale: "minor" } },
-  { id: "kpop", name: "K-Pop Verse", description: "120 BPM, G minor, K-Pop 베이스+드럼", bpm: 120, key: { tonic: "G", scale: "minor" } },
-  { id: "empty", name: "Empty", description: "빈 프로젝트", bpm: 120, key: { tonic: "C", scale: "minor" } },
+  {
+    id: "lofi",
+    name: t("template.lofiName"),
+    description: t("template.lofiDescription"),
+    bpm: 90,
+    key: { tonic: "A", scale: "minor" },
+  },
+  {
+    id: "pop",
+    name: t("template.popName"),
+    description: t("template.popDescription"),
+    bpm: 110,
+    key: { tonic: "C", scale: "major" },
+  },
+  {
+    id: "edm",
+    name: t("template.edmName"),
+    description: t("template.edmDescription"),
+    bpm: 128,
+    key: { tonic: "F", scale: "minor" },
+  },
+  {
+    id: "kpop",
+    name: t("template.kpopName"),
+    description: t("template.kpopDescription"),
+    bpm: 120,
+    key: { tonic: "G", scale: "minor" },
+  },
+  {
+    id: "empty",
+    name: t("template.emptyName"),
+    description: t("template.emptyDescription"),
+    bpm: 120,
+    key: { tonic: "C", scale: "minor" },
+  },
 ];
 
 function emptySteps(stepCount: 16 | 32 = 16, rows = 8): Step[][] {
@@ -33,13 +64,19 @@ function setSteps(steps: Step[][], row: number, positions: number[], velocity = 
   if (!r) return;
   for (const p of positions) {
     const s = r[p];
-    if (s) { s.on = true; s.velocity = velocity; }
+    if (s) {
+      s.on = true;
+      s.velocity = velocity;
+    }
   }
 }
 
-function makeTrack(
-  partial: { type: Track["type"]; name: string; color: string; instrument?: string },
-): Track {
+function makeTrack(partial: {
+  type: Track["type"];
+  name: string;
+  color: string;
+  instrument?: string;
+}): Track {
   return {
     id: newId(),
     type: partial.type,
@@ -60,7 +97,7 @@ function makeMaster(): Track {
   return {
     id: newId(),
     type: "master",
-    name: "Master",
+    name: t("template.masterTrack"),
     color: "#ef4444",
     height: 48,
     mixer: { volumeDb: 0, pan: 0, muted: false, soloed: false, armed: false, sends: [] },
@@ -74,7 +111,7 @@ function makeMetronome(): Track {
   return {
     id: newId(),
     type: "instrument",
-    name: "Metronome",
+    name: t("template.metronomeTrack"),
     color: "#6b7280",
     height: 28,
     mixer: { volumeDb: 0, pan: 0, muted: false, soloed: false, armed: false, sends: [] },
@@ -148,7 +185,12 @@ export function buildTemplate(kind: TemplateKind): Project {
   }
 
   // Drums
-  const drums = makeTrack({ type: "drum", name: "Drums", color: "#f59e0b", instrument: "drumSampler" });
+  const drums = makeTrack({
+    type: "drum",
+    name: t("template.drumsTrack"),
+    color: "#f59e0b",
+    instrument: "drumSampler",
+  });
   const drumSteps = emptySteps(16);
   if (kind === "lofi") {
     setSteps(drumSteps, 0, [0, 8], 0.9); // kick
@@ -168,46 +210,74 @@ export function buildTemplate(kind: TemplateKind): Project {
     setSteps(drumSteps, 2, [0, 2, 4, 6, 8, 10, 12, 14], 0.5);
     setSteps(drumSteps, 4, [12], 0.7); // clap
   }
-  const drumClip = patternClip(drums.id, "Drum Beat", 0, 4, drumSteps);
+  const drumClip = patternClip(drums.id, t("template.drumBeat"), 0, 4, drumSteps);
   drums.launcherSlots[0] = drumClip.id;
   addClip(drumClip, drums);
   // duplicate to fill 8 bars
-  const drumClip2 = patternClip(drums.id, "Drum Beat 2", 4, 4, JSON.parse(JSON.stringify(drumSteps)));
+  const drumClip2 = patternClip(
+    drums.id,
+    t("template.drumBeatSecond"),
+    4,
+    4,
+    JSON.parse(JSON.stringify(drumSteps)),
+  );
   addClip(drumClip2, drums);
   tracks.push(drums);
 
   // Bass
-  const bass = makeTrack({ type: "instrument", name: "Bass", color: "#3b82f6", instrument: "simpleSynth" });
+  const bass = makeTrack({
+    type: "instrument",
+    name: t("template.bassTrack"),
+    color: "#3b82f6",
+    instrument: "simpleSynth",
+  });
   const tonicMidi = midiBase(meta.key.tonic) - 12; // bass octave
-  const bassNotes = (kind === "lofi"
-    ? [0, 0, 5, 7]
-    : kind === "edm"
-      ? [0, 0, 0, 5]
-      : kind === "kpop"
-        ? [0, 3, 5, 7]
-        : [0, 5, 7, 5]).map((step, i) => ({
+  const bassNotes = (
+    kind === "lofi"
+      ? [0, 0, 5, 7]
+      : kind === "edm"
+        ? [0, 0, 0, 5]
+        : kind === "kpop"
+          ? [0, 3, 5, 7]
+          : [0, 5, 7, 5]
+  ).map((step, i) => ({
     pitch: tonicMidi + step,
     startBeat: i,
     lengthBeats: 1,
     velocity: 0.85,
   }));
-  const bassClip = midiClipFromNotes(bass.id, "Bass", 0, 4, bassNotes);
+  const bassClip = midiClipFromNotes(bass.id, t("template.bassTrack"), 0, 4, bassNotes);
   bass.launcherSlots[0] = bassClip.id;
   addClip(bassClip, bass);
   tracks.push(bass);
 
   // Chords / Lead
-  const lead = makeTrack({ type: "instrument", name: "Chords", color: "#a855f7", instrument: "simpleSynth" });
+  const lead = makeTrack({
+    type: "instrument",
+    name: t("template.chordsTrack"),
+    color: "#a855f7",
+    instrument: "simpleSynth",
+  });
   const chordRoot = midiBase(meta.key.tonic);
   const chordIntervals = meta.key.scale === "major" ? [0, 4, 7] : [0, 3, 7];
-  const chordNotes: Array<{ pitch: number; startBeat: number; lengthBeats: number; velocity?: number }> = [];
+  const chordNotes: Array<{
+    pitch: number;
+    startBeat: number;
+    lengthBeats: number;
+    velocity?: number;
+  }> = [];
   const chordSteps = [0, 5, 7, 5]; // i V VII V
   chordSteps.forEach((step, i) => {
     for (const iv of chordIntervals) {
-      chordNotes.push({ pitch: chordRoot + step + iv, startBeat: i, lengthBeats: 0.9, velocity: 0.6 });
+      chordNotes.push({
+        pitch: chordRoot + step + iv,
+        startBeat: i,
+        lengthBeats: 0.9,
+        velocity: 0.6,
+      });
     }
   });
-  const leadClip = midiClipFromNotes(lead.id, "Chords", 0, 4, chordNotes);
+  const leadClip = midiClipFromNotes(lead.id, t("template.chordsTrack"), 0, 4, chordNotes);
   lead.launcherSlots[0] = leadClip.id;
   addClip(leadClip, lead);
   tracks.push(lead);
@@ -220,7 +290,7 @@ function baseProject(meta: TemplateMeta, tracks: Track[], clips: Record<string, 
   const now = Date.now();
   return {
     id: newId(),
-    version: 2,
+    version: 3,
     meta: {
       title: meta.name,
       bpm: meta.bpm,
@@ -232,23 +302,31 @@ function baseProject(meta: TemplateMeta, tracks: Track[], clips: Record<string, 
     tracks,
     clips,
     scenes: [
-      { id: newId(), name: "Scene 1" },
-      { id: newId(), name: "Scene 2" },
-      { id: newId(), name: "Scene 3" },
-      { id: newId(), name: "Scene 4" },
-      { id: newId(), name: "Scene 5" },
-      { id: newId(), name: "Scene 6" },
-      { id: newId(), name: "Scene 7" },
-      { id: newId(), name: "Scene 8" },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        id: newId(),
+        name: t("template.scene", { number: index + 1 }),
+      })),
     ],
     arrangement: { lengthBars: meta.id === "edm" ? 8 : 16 },
     markers: [],
+    automation: [],
   };
 }
 
 function midiBase(tonic: import("@/model/project").Pitch): number {
   const map: Record<string, number> = {
-    C: 60, "C#": 61, D: 62, "D#": 63, E: 64, F: 65, "F#": 66, G: 67, "G#": 68, A: 69, "A#": 70, B: 71,
+    C: 60,
+    "C#": 61,
+    D: 62,
+    "D#": 63,
+    E: 64,
+    F: 65,
+    "F#": 66,
+    G: 67,
+    "G#": 68,
+    A: 69,
+    "A#": 70,
+    B: 71,
   };
   return map[tonic] ?? 60;
 }

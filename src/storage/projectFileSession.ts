@@ -1,4 +1,5 @@
 import type { Project } from "@/model/project";
+import { t } from "@/i18n";
 import { seek } from "@/audio/positionBus";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectFileStore, type ProjectFileOperationKind } from "@/state/projectFileStore";
@@ -22,6 +23,7 @@ import {
   type ProjectFileHandle,
 } from "./projectFile";
 import { listRecentProjectSummaries, loadRecentProject } from "./recentProjects";
+import type { PreparedProjectShare } from "./projectShare";
 
 export type ProjectSaveMode = "save" | "save-as" | "export";
 
@@ -66,7 +68,7 @@ function markCurrentProjectDirty(): void {
 
 function confirmDiscardChanges(): boolean {
   if (!useProjectFileStore.getState().dirty) return true;
-  return window.confirm("저장되지 않은 변경 사항을 버리고 계속할까요?");
+  return window.confirm(t("project.discardChangesConfirm"));
 }
 
 function prepareProjectReplacement(): void {
@@ -78,7 +80,7 @@ function prepareProjectReplacement(): void {
 
 function beginOperation(kind: ProjectFileOperationKind): AbortController | null {
   if (activeController) {
-    showToast("다른 파일 작업이 진행 중입니다.", "info");
+    showToast(t("project.fileOperationBusy"), "info");
     return null;
   }
   const controller = new AbortController();
@@ -154,11 +156,13 @@ function publishOpenNotice(
   missingSampleCount: number,
 ): void {
   const messages: string[] = [];
-  if (recovered) messages.push(`손상된 항목 ${issueCount}개를 복구 모드로 건너뛰었습니다.`);
-  if (missingSampleCount > 0) messages.push(`누락된 샘플 ${missingSampleCount}개를 확인하세요.`);
+  if (recovered) messages.push(t("project.recoveredItemsSkipped", { count: issueCount }));
+  if (missingSampleCount > 0) {
+    messages.push(t("project.missingSamplesNotice", { count: missingSampleCount }));
+  }
   if (messages.length === 0) {
     useProjectFileStore.setState({ notice: null });
-    showToast("프로젝트를 열었습니다.", "success");
+    showToast(t("project.opened"), "success");
     return;
   }
   const message = messages.join(" ");
@@ -168,7 +172,7 @@ function publishOpenNotice(
 
 export async function openProjectBundleFile(file: File): Promise<boolean> {
   if (!isFlowDawFile(file)) {
-    showToast(".flowdaw 프로젝트 파일을 선택하세요.", "error");
+    showToast(t("project.chooseFlowdawFile"), "error");
     return false;
   }
   if (!confirmDiscardChanges()) return false;
@@ -190,11 +194,11 @@ export async function openProjectBundleFile(file: File): Promise<boolean> {
     void refreshRecentProjects();
     return true;
   } catch (error) {
-    if (isAbortError(error)) showToast("프로젝트 열기를 취소했습니다.", "info");
+    if (isAbortError(error)) showToast(t("project.openCancelled"), "info");
     else {
       console.warn("project import failed", error);
       showToast(
-        error instanceof Error ? error.message : "프로젝트 파일을 열지 못했습니다.",
+        error instanceof Error ? error.message : t("project.openFailed"),
         "error",
       );
     }
@@ -210,7 +214,7 @@ export async function openRecentProject(projectId: string): Promise<boolean> {
   if (!controller) return false;
   try {
     const result = await loadRecentProject(projectId);
-    if (!result) throw new Error("최근 프로젝트를 찾지 못했습니다.");
+    if (!result) throw new Error(t("project.recentNotFound"));
     if (controller.signal.aborted) return false;
     prepareProjectReplacement();
     useProjectStore.getState().loadProject(result.project);
@@ -219,11 +223,11 @@ export async function openRecentProject(projectId: string): Promise<boolean> {
     publishOpenNotice(result.recovered, result.issues.length, 0);
     return true;
   } catch (error) {
-    if (isAbortError(error)) showToast("프로젝트 열기를 취소했습니다.", "info");
+    if (isAbortError(error)) showToast(t("project.openCancelled"), "info");
     else {
       console.warn("recent project load failed", error);
       showToast(
-        error instanceof Error ? error.message : "최근 프로젝트를 열지 못했습니다.",
+        error instanceof Error ? error.message : t("project.recentOpenFailed"),
         "error",
       );
     }
@@ -240,7 +244,7 @@ export function createNewProject(): boolean {
   useRecoveryNoticeStore.getState().setMigrationIssues([]);
   markCurrentProjectDirty();
   useProjectFileStore.setState({ notice: null });
-  showToast("새 프로젝트를 만들었습니다.", "success");
+  showToast(t("project.created"), "success");
   return true;
 }
 
@@ -256,7 +260,7 @@ async function chooseSaveHandle(
 
 export async function saveProjectFile(mode: ProjectSaveMode): Promise<boolean> {
   if (activeController) {
-    showToast("다른 파일 작업이 진행 중입니다.", "info");
+    showToast(t("project.fileOperationBusy"), "info");
     return false;
   }
   const project = useProjectStore.getState().project;
@@ -272,7 +276,7 @@ export async function saveProjectFile(mode: ProjectSaveMode): Promise<boolean> {
   } catch (error) {
     if (!isAbortError(error)) {
       console.warn("project file picker failed", error);
-      showToast("저장 위치를 선택하지 못했습니다.", "error");
+      showToast(t("project.saveLocationFailed"), "error");
     }
     return false;
   }
@@ -299,23 +303,61 @@ export async function saveProjectFile(mode: ProjectSaveMode): Promise<boolean> {
       void refreshRecentProjects();
     }
     if (result.missingSampleIds.length > 0) {
-      const message = `프로젝트를 저장했지만 샘플 ${result.missingSampleIds.length}개를 찾지 못했습니다.`;
+      const message = t("project.savedWithMissingSamples", {
+        count: result.missingSampleIds.length,
+      });
       useProjectFileStore.setState({ notice: { kind: "warning", message } });
       showToast(message, "error");
     } else {
       showToast(
-        mode === "export" ? "프로젝트를 내보냈습니다." : "프로젝트를 저장했습니다.",
+        mode === "export" ? t("project.exported") : t("project.saved"),
         "success",
       );
     }
     return true;
   } catch (error) {
-    if (isAbortError(error)) showToast("프로젝트 저장을 취소했습니다.", "info");
+    if (isAbortError(error)) showToast(t("project.saveCancelled"), "info");
     else {
       console.warn("project file save failed", error);
-      showToast("프로젝트 파일을 저장하지 못했습니다.", "error");
+      showToast(t("project.saveFailed"), "error");
     }
     return false;
+  } finally {
+    finishOperation(controller);
+  }
+}
+
+export async function prepareProjectShare(): Promise<PreparedProjectShare | null> {
+  const controller = beginOperation("sharing");
+  if (!controller) return null;
+  const project = useProjectStore.getState().project;
+  const projectTitle = project.meta.title.trim() || t("project.defaultShareTitle");
+  const fileName = ensureFlowDawExtension(projectTitle);
+
+  try {
+    const result = await exportProjectBundle(project, {
+      signal: controller.signal,
+      onProgress: (progress) => reportProgress(controller, "sharing", progress),
+    });
+    if (controller.signal.aborted) return null;
+    if (result.missingSampleIds.length > 0) {
+      const message = t("project.shareMissingSamples", {
+        count: result.missingSampleIds.length,
+      });
+      useProjectFileStore.setState({ notice: { kind: "warning", message } });
+      showToast(message, "error");
+    }
+    return {
+      file: new File([result.blob], fileName, { type: result.blob.type }),
+      projectTitle,
+    };
+  } catch (error) {
+    if (isAbortError(error)) showToast(t("project.sharePreparationCancelled"), "info");
+    else {
+      console.warn("project share preparation failed", error);
+      showToast(t("project.sharePreparationFailed"), "error");
+    }
+    return null;
   } finally {
     finishOperation(controller);
   }

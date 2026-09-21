@@ -1,4 +1,5 @@
 import type { Project } from "@/model/project";
+import { t } from "@/i18n";
 import { migrateWithReport, type MigrationResult } from "@/model/migrations";
 import { getSample, getSampleMeta, putSample, sha256 } from "./opfs";
 import {
@@ -84,7 +85,8 @@ function runBundleWorker<T extends WorkerResponse>(
     const onAbort = (): void => finish(() => reject(abortError()));
     options.signal?.addEventListener("abort", onAbort, { once: true });
     worker.onerror = (event) => finish(() => reject(new Error(event.message)));
-    worker.onmessageerror = () => finish(() => reject(new Error("Project bundle worker returned unreadable data.")));
+    worker.onmessageerror = () =>
+      finish(() => reject(new Error(t("bundle.workerUnreadable"))));
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       const response = event.data;
       if (response.type === "progress") {
@@ -171,7 +173,7 @@ export async function importProjectBundle(
   options: ProjectBundleOptions = {},
 ): Promise<ProjectBundleImportResult> {
   throwIfAborted(options.signal);
-  if (blob.size > MAX_BUNDLE_BYTES) throw new Error("프로젝트 번들 파일이 허용 크기를 초과했습니다.");
+  if (blob.size > MAX_BUNDLE_BYTES) throw new Error(t("bundle.tooLarge"));
   emitProgress(options, "reading", 0);
   const input = await blob.arrayBuffer();
   throwIfAborted(options.signal);

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Headphones, Volume2 } from "lucide-react";
 import { setBackgroundAudioPolicy, startAudioFromGesture } from "@/audio/mobileAudioLifecycle";
 import { useAudioSessionStore } from "@/state/audioSessionStore";
+import { t } from "@/i18n";
 import s from "./AudioStartOverlay.module.css";
 
 export function AudioStartOverlay() {
@@ -37,7 +38,7 @@ export function AudioStartOverlay() {
     try {
       await startAudioFromGesture();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "오디오를 시작하지 못했습니다.");
+      setError(cause instanceof Error ? cause.message : t("audio.startFailed"));
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -55,18 +56,20 @@ export function AudioStartOverlay() {
         aria-busy={starting}
       >
         <Headphones className={s.heroIcon} size={34} aria-hidden="true" />
-        <h2 id={titleId}>{interrupted ? "오디오가 중단되었습니다" : "오디오 시작"}</h2>
+        <h2 id={titleId}>
+          {interrupted ? t("audio.interruptedTitle") : t("audio.startTitle")}
+        </h2>
         <p id={descriptionId}>
           {interrupted
-            ? "오디오 연결을 복구하려면 아래 버튼을 눌러 주세요."
-            : "브라우저 정책에 따라 처음 한 번의 터치가 필요합니다."}
+            ? t("audio.restoreInstructions")
+            : t("audio.gestureInstructions")}
         </p>
         <div id={silentNoticeId} className={s.silentNotice} role="note">
           <Volume2 size={17} aria-hidden="true" />
-          iPhone·iPad의 무음 스위치가 켜져 있으면 소리가 들리지 않을 수 있습니다.
+          {t("audio.silentSwitchNotice")}
         </div>
         <fieldset className={s.preference}>
-          <legend>백그라운드 전환 시</legend>
+          <legend>{t("audio.backgroundBehavior")}</legend>
           <label>
             <input
               type="radio"
@@ -75,7 +78,7 @@ export function AudioStartOverlay() {
               checked={backgroundPolicy === "pause"}
               onChange={() => setBackgroundAudioPolicy("pause")}
             />
-            재생 일시정지
+            {t("audio.pauseInBackground")}
           </label>
           <label>
             <input
@@ -85,7 +88,7 @@ export function AudioStartOverlay() {
               checked={backgroundPolicy === "continue"}
               onChange={() => setBackgroundAudioPolicy("continue")}
             />
-            재생 유지
+            {t("audio.continueInBackground")}
           </label>
         </fieldset>
         {error ? (
@@ -100,7 +103,7 @@ export function AudioStartOverlay() {
           onClick={() => void start()}
           disabled={starting}
         >
-          {starting ? "시작 중…" : "오디오 시작"}
+          {starting ? t("audio.starting") : t("audio.startTitle")}
         </button>
       </section>
     </div>

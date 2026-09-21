@@ -1,4 +1,5 @@
 import { engine } from "./engine";
+import { t } from "@/i18n";
 import {
   useAudioSessionStore,
   type AudioGestureReason,
@@ -122,14 +123,14 @@ export function createAudioGestureStarter(target: AudioGestureTarget): () => Pro
         await target.init();
         if (!contextIsRunning(target.getContext())) await target.resume();
         if (!contextIsRunning(target.getContext())) {
-          throw new Error("오디오를 시작하지 못했습니다. 브라우저 오디오 설정을 확인하세요.");
+          throw new Error(t("audio.startFailedSettings"));
         }
 
         const current = useAudioSessionStore.getState();
         const newerSessionInterruption =
           current.availabilityRevision !== revisionAtStart && current.gestureReason === "session";
         if (newerSessionInterruption) {
-          throw new Error("오디오 세션이 중단되었습니다. 잠시 후 다시 시도하세요.");
+          throw new Error(t("audio.sessionInterruptedRetry"));
         }
         current.setGestureReason(null);
       } catch (cause) {

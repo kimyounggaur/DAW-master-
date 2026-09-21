@@ -1,4 +1,5 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { t } from "@/i18n";
 import s from "./PanelResizeHandle.module.css";
 
 interface DragState {
@@ -108,7 +109,7 @@ export function PanelResizeHandle({
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={Math.round(value)}
-      aria-valuetext={`${Math.round(value)}픽셀`}
+      aria-valuetext={t("common.pixels", { value: Math.round(value) })}
       onKeyDown={onKeyDown}
       onPointerDown={(event) => {
         if (event.button !== 0) return;

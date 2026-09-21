@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Pause, Square, Circle, Repeat, Bell, BellOff, Share2, Download } from "lucide-react";
+import { Play, Pause, Square, Circle, Repeat, Bell, BellOff, Download } from "lucide-react";
 import { useProjectStore } from "@/state/projectStore";
 import { useTransportStore } from "@/state/transportStore";
 import { useUiStore, type SaveState } from "@/state/uiStore";
 import { beatsToBarPos } from "@/model/time";
 import { engine } from "@/audio/engine";
 import { getPositionBeats, seek, subscribePosition } from "@/audio/positionBus";
+import { cancelRecording, startAudioRecording, stopRecording } from "@/audio/recording";
+import { useRecordingStore } from "@/state/recordingStore";
 import { isPerfOverlayEnabled, recordRender } from "@/lib/perf";
 import { FileMenu } from "@/ui/common/FileMenu";
+import { ProjectShareButton } from "@/ui/common/ProjectShareButton";
+import { t } from "@/i18n";
 import s from "./TopBar.module.css";
 
 const PERF_ENABLED = isPerfOverlayEnabled();
@@ -25,6 +29,20 @@ export function TopBar({ onExport }: TopBarProps) {
   const setBpm = useProjectStore((st) => st.setBpm);
   const timeSig = useProjectStore((st) => st.project.meta.timeSig);
   const key = useProjectStore((st) => st.project.meta.key);
+  const selectedTrackId = useUiStore((state) => state.selectedTrackId);
+  const armedAudioTrackId = useProjectStore((state) => {
+    const selected = state.project.tracks.find(
+      (track) => track.id === selectedTrackId && track.type === "audio" && track.mixer.armed,
+    );
+    return (
+      selected?.id ??
+      state.project.tracks.find((track) => track.type === "audio" && track.mixer.armed)?.id ??
+      null
+    );
+  });
+  const hasArmedInstrumentTrack = useProjectStore((state) =>
+    state.project.tracks.some((track) => track.type === "instrument" && track.mixer.armed),
+  );
 
   const isPlaying = useTransportStore((st) => st.isPlaying);
   const isRecording = useTransportStore((st) => st.isRecording);
@@ -33,9 +51,12 @@ export function TopBar({ onExport }: TopBarProps) {
   const play = useTransportStore((st) => st.play);
   const pause = useTransportStore((st) => st.pause);
   const stop = useTransportStore((st) => st.stop);
-  const toggleRecord = useTransportStore((st) => st.toggleRecord);
+  const setRecording = useTransportStore((st) => st.setRecording);
   const toggleLoop = useTransportStore((st) => st.toggleLoop);
   const toggleMetro = useTransportStore((st) => st.toggleMetronome);
+  const recordingPhase = useRecordingStore((state) => state.phase);
+  const recordingCapability = useRecordingStore((state) => state.capability);
+  const showToast = useUiStore((state) => state.showToast);
 
   const positionRef = useRef<HTMLSpanElement | null>(null);
   const [bpmDraft, setBpmDraft] = useState<string>(String(bpm));
@@ -54,6 +75,7 @@ export function TopBar({ onExport }: TopBarProps) {
   );
 
   const onTogglePlay = async () => {
+    if (recordingPhase === "requesting" || recordingPhase === "countIn") return;
     if (isPlaying) {
       pause();
       return;
@@ -63,12 +85,77 @@ export function TopBar({ onExport }: TopBarProps) {
   };
 
   const onRecord = async () => {
-    await engine.init();
-    toggleRecord();
-    if (!isPlaying) play();
+    if (recordingPhase === "finalizing") return;
+    const audioSetupActive = recordingPhase === "requesting" || recordingPhase === "countIn";
+    const audioCaptureActive = recordingPhase === "recording";
+    if (audioSetupActive) {
+      await cancelRecording();
+      return;
+    }
+    if (isRecording || audioCaptureActive) {
+      try {
+        if (audioCaptureActive) await stopRecording();
+        else setRecording(false);
+      } catch (error) {
+        const message = useRecordingStore.getState().error;
+        showToast(
+          message ?? (error instanceof Error ? error.message : t("recording.unavailable")),
+          "error",
+        );
+      }
+      return;
+    }
+
+    if (armedAudioTrackId && recordingCapability.supported) {
+      try {
+        await startAudioRecording({ trackId: armedAudioTrackId });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        const message = useRecordingStore.getState().error;
+        showToast(
+          message ?? (error instanceof Error ? error.message : t("recording.unavailable")),
+          "error",
+        );
+      }
+      return;
+    }
+
+    if (hasArmedInstrumentTrack) {
+      try {
+        await engine.init();
+        if (!isPlaying) play();
+        setRecording(true);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : t("recording.unavailable"), "error");
+      }
+    }
   };
 
+  const hasRecordTarget =
+    hasArmedInstrumentTrack || Boolean(armedAudioTrackId && recordingCapability.supported);
+  const audioSessionActive =
+    recordingPhase === "requesting" ||
+    recordingPhase === "countIn" ||
+    recordingPhase === "recording";
+  const recordActive = isRecording || audioSessionActive;
+  const recordDisabled = recordingPhase === "finalizing" || (!recordActive && !hasRecordTarget);
+  const playDisabled = recordingPhase === "requesting" || recordingPhase === "countIn";
+  const recordLabel = recordActive
+    ? t("transport.recordStop")
+    : recordingPhase === "finalizing"
+      ? t("recording.finalizing")
+      : armedAudioTrackId && !recordingCapability.supported && !hasArmedInstrumentTrack
+        ? (recordingCapability.reason ?? t("recording.unavailable"))
+        : !hasRecordTarget
+          ? t("recording.armTrack")
+          : t("transport.record");
+
   const onStop = () => {
+    if (recordingPhase === "requesting" || recordingPhase === "countIn") {
+      void cancelRecording();
+    } else if (recordingPhase === "recording") {
+      void stopRecording();
+    }
     stop();
     if (getPositionBeats() !== 0) seek(0);
   };
@@ -76,14 +163,14 @@ export function TopBar({ onExport }: TopBarProps) {
   return (
     <div className={s.bar}>
       <div className={s.left}>
-        <span className={s.logo}>FlowDAW</span>
+        <span className={s.logo}>{t("app.name")}</span>
         <FileMenu />
         <input
           className={s.title}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           spellCheck={false}
-          aria-label="프로젝트 이름"
+          aria-label={t("topbar.projectName")}
         />
       </div>
 
@@ -92,8 +179,8 @@ export function TopBar({ onExport }: TopBarProps) {
           className={s.btn}
           type="button"
           onClick={onStop}
-          title="정지하고 처음으로"
-          aria-label="정지"
+          title={t("topbar.stopAndRewind")}
+          aria-label={t("transport.stop")}
         >
           <Square size={14} aria-hidden="true" />
         </button>
@@ -101,9 +188,10 @@ export function TopBar({ onExport }: TopBarProps) {
           className={`${s.btn} ${isPlaying ? s.active : ""}`}
           type="button"
           onClick={onTogglePlay}
-          title="재생/일시정지 (Space)"
-          aria-label={isPlaying ? "일시정지" : "재생"}
+          title={t("transport.playPauseTitle")}
+          aria-label={isPlaying ? t("transport.pause") : t("transport.play")}
           aria-pressed={isPlaying}
+          disabled={playDisabled}
         >
           {isPlaying ? (
             <Pause size={14} aria-hidden="true" />
@@ -112,21 +200,23 @@ export function TopBar({ onExport }: TopBarProps) {
           )}
         </button>
         <button
-          className={`${s.btn} ${s.optionalControl} ${isRecording ? s.primary : ""}`}
+          className={`${s.btn} ${recordActive ? s.primary : ""}`}
           type="button"
           onClick={onRecord}
-          title="녹음"
-          aria-label="녹음"
-          aria-pressed={isRecording}
+          title={recordLabel}
+          aria-label={recordLabel}
+          aria-pressed={recordActive}
+          aria-busy={recordingPhase === "requesting" || recordingPhase === "finalizing"}
+          disabled={recordDisabled}
         >
-          <Circle size={14} fill={isRecording ? "currentColor" : "none"} aria-hidden="true" />
+          <Circle size={14} fill={recordActive ? "currentColor" : "none"} aria-hidden="true" />
         </button>
         <button
           className={`${s.btn} ${loopOn ? s.active : ""}`}
           type="button"
           onClick={toggleLoop}
-          title="루프"
-          aria-label="루프"
+          title={t("transport.loop")}
+          aria-label={t("transport.loop")}
           aria-pressed={loopOn}
         >
           <Repeat size={14} aria-hidden="true" />
@@ -135,8 +225,8 @@ export function TopBar({ onExport }: TopBarProps) {
           className={`${s.btn} ${s.optionalControl} ${metroOn ? s.active : ""}`}
           type="button"
           onClick={toggleMetro}
-          title="메트로놈"
-          aria-label="메트로놈"
+          title={t("transport.metronome")}
+          aria-label={t("transport.metronome")}
           aria-pressed={metroOn}
         >
           {metroOn ? (
@@ -151,7 +241,7 @@ export function TopBar({ onExport }: TopBarProps) {
             1.1.1
           </span>
           <div className={`${s.field} ${s.bpmField}`}>
-            <label htmlFor="project-bpm">BPM</label>
+            <label htmlFor="project-bpm">{t("inspector.bpm")}</label>
             <input
               id="project-bpm"
               type="number"
@@ -183,14 +273,12 @@ export function TopBar({ onExport }: TopBarProps) {
         <span className={s.saveIndicator} role="status" aria-live="polite">
           {saveStateLabel(saveState)}
         </span>
-        <button className={`${s.btn} ${s.share}`} type="button" title="공유" aria-label="공유">
-          <Share2 size={14} aria-hidden="true" />
-        </button>
+        <ProjectShareButton className={`${s.btn} ${s.share}`} />
         <button
           className={s.btn}
           type="button"
-          title="오디오 내보내기"
-          aria-label="오디오 내보내기"
+          title={t("export.audio")}
+          aria-label={t("export.audio")}
           onClick={onExport}
         >
           <Download size={14} aria-hidden="true" />
@@ -201,8 +289,8 @@ export function TopBar({ onExport }: TopBarProps) {
 }
 
 function saveStateLabel(state: SaveState): string {
-  if (state === "saving") return "저장 중…";
-  if (state === "saved") return "저장됨";
-  if (state === "error") return "저장 실패";
+  if (state === "saving") return t("save.saving");
+  if (state === "saved") return t("save.saved");
+  if (state === "error") return t("save.failed");
   return "";
 }

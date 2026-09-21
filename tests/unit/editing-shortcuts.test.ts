@@ -5,6 +5,7 @@ import { seek } from "@/audio/positionBus";
 import { useClipboardStore } from "@/state/clipboardStore";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectStore } from "@/state/projectStore";
+import { resetRecordingRuntime, useRecordingStore } from "@/state/recordingStore";
 import { useTransportStore } from "@/state/transportStore";
 import { primarySelectedClipId, useUiStore } from "@/state/uiStore";
 import { handleGlobalShortcut } from "@/ui/shortcuts";
@@ -48,11 +49,13 @@ describe("Phase 6 editing commands", () => {
           {
             id: "instrument-1",
             type: "instrument",
-            clips: [{
-              id: "midi-a",
-              type: "midi",
-              notes: [{ id: "note-a", pitch: 60, startBeat: 0, lengthBeats: 1, velocity: 0.8 }],
-            }],
+            clips: [
+              {
+                id: "midi-a",
+                type: "midi",
+                notes: [{ id: "note-a", pitch: 60, startBeat: 0, lengthBeats: 1, velocity: 0.8 }],
+              },
+            ],
           },
         ],
       }),
@@ -73,6 +76,7 @@ describe("Phase 6 editing commands", () => {
     });
     useClipboardStore.getState().clear();
     useHistoryStore.getState().clear();
+    resetRecordingRuntime();
     help.toggleHelp.mockReset();
     help.closeHelp.mockReset();
     seek(0);
@@ -113,17 +117,21 @@ describe("Phase 6 editing commands", () => {
   });
 
   it("moves clips between compatible tracks atomically and rejects incompatible tracks", () => {
-    useProjectStore.getState().updateClips([
-      { clipId: "clip-a", patch: { trackId: "audio-2", startBeat: 3 } },
-    ]);
+    useProjectStore
+      .getState()
+      .updateClips([{ clipId: "clip-a", patch: { trackId: "audio-2", startBeat: 3 } }]);
     let project = useProjectStore.getState().project;
     expect(project.clips["clip-a"]?.trackId).toBe("audio-2");
-    expect(project.tracks.find((track) => track.id === "audio-1")?.timelineClips).not.toContain("clip-a");
-    expect(project.tracks.find((track) => track.id === "audio-2")?.timelineClips).toContain("clip-a");
+    expect(project.tracks.find((track) => track.id === "audio-1")?.timelineClips).not.toContain(
+      "clip-a",
+    );
+    expect(project.tracks.find((track) => track.id === "audio-2")?.timelineClips).toContain(
+      "clip-a",
+    );
 
-    useProjectStore.getState().updateClips([
-      { clipId: "clip-a", patch: { trackId: "instrument-1" } },
-    ]);
+    useProjectStore
+      .getState()
+      .updateClips([{ clipId: "clip-a", patch: { trackId: "instrument-1" } }]);
     project = useProjectStore.getState().project;
     expect(project.clips["clip-a"]?.trackId).toBe("audio-2");
   });
@@ -137,7 +145,9 @@ describe("Phase 6 editing commands", () => {
     const selected = [...useUiStore.getState().selectedClipIds];
     expect(selected).toHaveLength(2);
     expect(selected.every((id) => id !== "clip-a" && id !== "clip-b")).toBe(true);
-    expect(selected.map((id) => useProjectStore.getState().project.clips[id]?.startBeat)).toEqual([8, 12]);
+    expect(selected.map((id) => useProjectStore.getState().project.clips[id]?.startBeat)).toEqual([
+      8, 12,
+    ]);
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
 
     expect(useHistoryStore.getState().undo()).toBe(true);
@@ -183,5 +193,14 @@ describe("Phase 6 editing commands", () => {
 
     await handleGlobalShortcut(keyEvent("?"), help);
     expect(help.toggleHelp).toHaveBeenCalledOnce();
+  });
+
+  it("consumes Space without changing transport during audio recording setup", async () => {
+    useRecordingStore.setState({ phase: "countIn" });
+    const event = keyEvent(" ");
+
+    expect(await handleGlobalShortcut(event, help)).toBe(true);
+    expect(event.defaultPrevented).toBe(true);
+    expect(useTransportStore.getState().isPlaying).toBe(false);
   });
 });

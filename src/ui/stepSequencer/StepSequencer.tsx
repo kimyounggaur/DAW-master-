@@ -3,22 +3,32 @@ import type { Step } from "@/model/note";
 import { subscribePosition } from "@/audio/positionBus";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectStore } from "@/state/projectStore";
+import { t } from "@/i18n";
 import s from "./StepSequencer.module.css";
 
 interface Props {
   clipId: string;
 }
 
-const ROW_NAMES = ["Kick", "Snare", "HH-C", "HH-O", "Clap", "Tom-Lo", "Tom-Hi", "Perc"];
+const ROW_NAMES = [
+  t("sequencer.rowShort.kick"),
+  t("sequencer.rowShort.snare"),
+  t("sequencer.rowShort.closedHat"),
+  t("sequencer.rowShort.openHat"),
+  t("sequencer.rowShort.clap"),
+  t("sequencer.rowShort.lowTom"),
+  t("sequencer.rowShort.highTom"),
+  t("sequencer.rowShort.percussion"),
+];
 const ROW_ARIA_NAMES = [
-  "킥",
-  "스네어",
-  "닫힌 하이햇",
-  "열린 하이햇",
-  "클랩",
-  "로우 톰",
-  "하이 톰",
-  "퍼커션",
+  t("sequencer.row.kick"),
+  t("sequencer.row.snare"),
+  t("sequencer.row.closedHat"),
+  t("sequencer.row.openHat"),
+  t("sequencer.row.clap"),
+  t("sequencer.row.lowTom"),
+  t("sequencer.row.highTom"),
+  t("sequencer.row.percussion"),
 ];
 
 function capturePointer(target: HTMLElement, pointerId: number): void {
@@ -83,7 +93,7 @@ export function StepSequencer({ clipId }: Props) {
   useEffect(
     () => () => {
       const label = useHistoryStore.getState().groupLabel;
-      if (label.startsWith("스텝") || label === "스윙 조절") {
+      if (label.startsWith(t("history.stepPrefix")) || label === t("history.swingAdjust")) {
         useHistoryStore.getState().endGroup();
       }
     },
@@ -99,7 +109,7 @@ export function StepSequencer({ clipId }: Props) {
       );
       const cell = steps[row]?.[step];
       if (!cell) return;
-      useHistoryStore.getState().pushBefore("스텝 토글");
+      useHistoryStore.getState().pushBefore(t("history.stepToggle"));
       cell.on = !cell.on;
       if (cell.on && cell.velocity === 0) cell.velocity = 0.8;
       setSteps(clipId, steps);
@@ -149,43 +159,43 @@ export function StepSequencer({ clipId }: Props) {
     <div
       className={s.root}
       role="region"
-      aria-label="스텝 시퀀서"
+      aria-label={t("sequencer.label")}
       tabIndex={0}
       onKeyDown={onKeyDown}
     >
       <div className={s.header}>
-        <span>패턴 · {clip.stepCount} steps</span>
+        <span>{t("sequencer.patternSteps", { count: clip.stepCount })}</span>
         <label className={s.swing}>
-          <span>Swing</span>
+          <span>{t("sequencer.swingDisplay")}</span>
           <input
-            aria-label="스윙"
+            aria-label={t("sequencer.swing")}
             type="range"
             min={0}
             max={0.5}
             step={0.01}
             value={clip.swing}
-            aria-valuetext={`${Math.round(clip.swing * 100)} 퍼센트`}
-            onPointerDown={() => useHistoryStore.getState().beginGroup("스윙 조절")}
+            aria-valuetext={t("common.percent", { value: Math.round(clip.swing * 100) })}
+            onPointerDown={() => useHistoryStore.getState().beginGroup(t("history.swingAdjust"))}
             onPointerUp={() => useHistoryStore.getState().endGroup()}
             onPointerCancel={() => useHistoryStore.getState().endGroup()}
             onBlur={() => useHistoryStore.getState().endGroup()}
             onChange={(event) => {
               if (!useHistoryStore.getState().groupActive) {
-                useHistoryStore.getState().pushBefore("스윙 조절");
+                useHistoryStore.getState().pushBefore(t("history.swingAdjust"));
               }
               setSwing(clipId, Number(event.target.value));
             }}
           />
           <span>{Math.round(clip.swing * 100)}%</span>
         </label>
-        <span className={s.hint}>시퀀서 포커스: ↑↓/1~8 행 선택</span>
+        <span className={s.hint}>{t("sequencer.focusHint")}</span>
       </div>
-      <div ref={gridRef} className={gridClass} role="grid" aria-label="패턴 스텝">
+      <div ref={gridRef} className={gridClass} role="grid" aria-label={t("sequencer.gridLabel")}>
         {ROW_NAMES.map((label, row) => (
           <RowRender
             key={row}
             label={label}
-            ariaLabel={ROW_ARIA_NAMES[row] ?? `${row + 1}행`}
+            ariaLabel={ROW_ARIA_NAMES[row] ?? t("sequencer.rowNumber", { row: row + 1 })}
             row={row}
             active={row === activeRow}
             steps={clip.steps[row] ?? []}
@@ -197,7 +207,7 @@ export function StepSequencer({ clipId }: Props) {
         ))}
       </div>
       <div className={velocityClass}>
-        <div className={s.rowLabel}>Velocity</div>
+        <div className={s.rowLabel}>{t("sequencer.velocity")}</div>
         {(clip.steps[activeRow] ?? []).map((cell, step) => (
           <VelocityControl
             key={step}
@@ -230,7 +240,7 @@ const RowRender = memo(function RowRender(props: RowRenderProps) {
       <button
         type="button"
         className={`${s.rowLabel} ${s.rowButton} ${props.active ? s.activeRow : ""}`}
-        aria-label={`${props.ariaLabel} 행 선택`}
+        aria-label={t("sequencer.rowSelection", { row: props.ariaLabel })}
         aria-pressed={props.active}
         onClick={() => props.onSelect(props.row)}
       >
@@ -251,7 +261,11 @@ const RowRender = memo(function RowRender(props: RowRenderProps) {
             data-step={step}
             role="gridcell"
             aria-pressed={on}
-            aria-label={`${props.ariaLabel} ${step + 1}번 스텝, ${on ? "켜짐" : "꺼짐"}`}
+            aria-label={t("sequencer.stepState", {
+              row: props.ariaLabel,
+              step: step + 1,
+              state: on ? t("common.on") : t("common.off"),
+            })}
             onPointerDown={(event) => {
               if (event.button === 0) capturePointer(event.currentTarget, event.pointerId);
             }}
@@ -303,7 +317,7 @@ const VelocityControl = memo(function VelocityControl({
     if (event.key === "End") next = 1;
     if (next === null) return;
     event.preventDefault();
-    useHistoryStore.getState().pushBefore("스텝 벨로시티");
+    useHistoryStore.getState().pushBefore(t("history.stepVelocity"));
     onChange(row, step, next);
   };
 
@@ -312,16 +326,16 @@ const VelocityControl = memo(function VelocityControl({
       className={s.velBar}
       role="slider"
       tabIndex={0}
-      aria-label={`${row + 1}행 ${step + 1}번 스텝 벨로시티`}
+      aria-label={t("sequencer.velocityLabel", { row: row + 1, step: step + 1 })}
       aria-valuemin={5}
       aria-valuemax={100}
       aria-valuenow={Math.round(value * 100)}
-      aria-valuetext={`${Math.round(value * 100)} 퍼센트`}
+      aria-valuetext={t("common.percent", { value: Math.round(value * 100) })}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
         pointerRef.current = event.pointerId;
-        useHistoryStore.getState().beginGroup("스텝 벨로시티");
+        useHistoryStore.getState().beginGroup(t("history.stepVelocity"));
         capturePointer(event.currentTarget, event.pointerId);
         applyPointer(event);
       }}

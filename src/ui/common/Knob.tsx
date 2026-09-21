@@ -1,11 +1,14 @@
 import { useRef } from "react";
 import type { Param } from "@/audio/devices/types";
+import { t } from "@/i18n";
 import { createDoubleTapDetector } from "./pointerGestures";
 
 interface Props {
   param: Param;
   value: number;
   onChange: (v: number) => void;
+  automated?: boolean;
+  onRequestManualControl?: () => void;
 }
 
 function paramRangeNormalize(p: Param, value: number): number {
@@ -27,7 +30,7 @@ function paramRangeDenormalize(p: Param, n: number): number {
   return p.min + (p.max - p.min) * clamped;
 }
 
-export function Knob({ param, value, onChange }: Props) {
+export function Knob({ param, value, onChange, automated = false, onRequestManualControl }: Props) {
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -38,7 +41,7 @@ export function Knob({ param, value, onChange }: Props) {
   const doubleTapRef = useRef(createDoubleTapDetector());
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || automated) return;
     event.preventDefault();
     event.currentTarget.focus();
     dragRef.current = {
@@ -92,6 +95,7 @@ export function Knob({ param, value, onChange }: Props) {
   const onDoubleClick = () => onChange(param.default);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (automated) return;
     const current = paramRangeNormalize(param, value);
     const fineStep = event.shiftKey ? 0.001 : 0.01;
     let next: number | null = null;
@@ -117,8 +121,12 @@ export function Knob({ param, value, onChange }: Props) {
       <div
         title={param.label}
         role="slider"
-        tabIndex={0}
-        aria-label={`${param.label} 노브`}
+        tabIndex={automated ? -1 : 0}
+        aria-disabled={automated}
+        aria-label={t("control.knobLabel", {
+          label: param.label,
+          automation: automated ? `, ${t("automation.active")}` : "",
+        })}
         aria-valuemin={param.min}
         aria-valuemax={param.max}
         aria-valuenow={value}
@@ -137,7 +145,7 @@ export function Knob({ param, value, onChange }: Props) {
           background: "var(--bg-1)",
           border: "1px solid var(--border)",
           borderRadius: "50%",
-          cursor: "ns-resize",
+          cursor: automated ? "not-allowed" : "ns-resize",
           touchAction: "none",
           userSelect: "none",
         }}
@@ -155,6 +163,25 @@ export function Knob({ param, value, onChange }: Props) {
           }}
         />
       </div>
+      {automated && (
+        <button
+          type="button"
+          aria-label={t("control.automationLabel", { label: param.label })}
+          title={t("automation.removalConfirm", { target: param.label })}
+          onClick={onRequestManualControl}
+          style={{
+            padding: 0,
+            border: 0,
+            color: "var(--accent-2)",
+            background: "transparent",
+            fontSize: 9,
+            textDecoration: "underline",
+            cursor: "pointer",
+          }}
+        >
+          {t("automation.badge")}
+        </button>
+      )}
       <span style={{ fontSize: 10, color: "var(--fg-2)" }}>{param.label}</span>
       <span style={{ fontSize: 10, color: "var(--fg-1)" }}>
         {value.toFixed(decimals)}
@@ -166,10 +193,11 @@ export function Knob({ param, value, onChange }: Props) {
 
 function formatAccessibleValue(value: number, decimals: number, unit?: string): string {
   const localizedUnit: Record<string, string> = {
-    dB: "데시벨",
-    Hz: "헤르츠",
-    ms: "밀리초",
-    "%": "퍼센트",
+    dB: t("unit.decibels"),
+    Hz: t("unit.hertz"),
+    ms: t("unit.milliseconds"),
+    s: t("unit.seconds"),
+    "%": t("unit.percent"),
   };
   const suffix = unit ? (localizedUnit[unit] ?? unit) : "";
   return `${value.toFixed(decimals)}${suffix ? ` ${suffix}` : ""}`;

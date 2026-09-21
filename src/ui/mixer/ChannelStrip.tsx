@@ -3,9 +3,11 @@ import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerE
 import type { Send, Track } from "@/model/track";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
+import { useRecordingStore } from "@/state/recordingStore";
 import { Meter } from "@/ui/common/Meter";
 import { createDoubleTapDetector } from "@/ui/common/pointerGestures";
 import { DEVICE_LABELS } from "@/audio/devices/registry";
+import { t } from "@/i18n";
 import s from "./Mixer.module.css";
 
 interface Props {
@@ -17,6 +19,7 @@ interface SendControlProps {
   send: Send;
   sourceTrack: Track;
   routingTargets: readonly Track[];
+  sendIndex: number;
 }
 
 const FADER_MIN_DB = -60;
@@ -41,18 +44,35 @@ function formatDb(db: number): string {
   return db > FADER_MIN_DB ? `${db.toFixed(1)} dB` : "-∞";
 }
 
-function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
+function SendControl({ send, sourceTrack, routingTargets, sendIndex }: SendControlProps) {
   const updateSend = useProjectStore((state) => state.updateSend);
   const removeSend = useProjectStore((state) => state.removeSend);
+  const removeAutomationForManualControl = useProjectStore(
+    (state) => state.removeAutomationForManualControl,
+  );
+  const automationTarget = {
+    kind: "trackSend" as const,
+    trackId: sourceTrack.id,
+    sendIndex,
+  };
   const targetExists = routingTargets.some((target) => target.id === send.targetTrackId);
-  const controlLabel = `${sourceTrack.name} 센드`;
+  const controlLabel = t("mixer.sendControl", { track: sourceTrack.name });
+  const automated = useProjectStore((state) =>
+    state.project.automation.some(
+      (lane) =>
+        lane.points.length > 0 &&
+        lane.target.kind === "trackSend" &&
+        lane.target.trackId === sourceTrack.id &&
+        lane.target.sendIndex === sendIndex,
+    ),
+  );
 
   return (
     <div className={s.send} aria-label={controlLabel}>
       <div className={s.sendTopRow}>
         <select
           className={s.sendTarget}
-          aria-label={`${controlLabel} 대상`}
+          aria-label={t("mixer.sendTarget", { control: controlLabel })}
           value={send.targetTrackId}
           onChange={(event) =>
             updateSend(sourceTrack.id, send.targetTrackId, {
@@ -61,7 +81,7 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
           }
           onClick={(event) => event.stopPropagation()}
         >
-          {!targetExists ? <option value={send.targetTrackId}>대상 없음</option> : null}
+          {!targetExists ? <option value={send.targetTrackId}>{t("mixer.noTarget")}</option> : null}
           {routingTargets.map((target) => (
             <option key={target.id} value={target.id}>
               {target.name}
@@ -71,9 +91,9 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
         <button
           type="button"
           className={s.sendPosition}
-          aria-label={`${controlLabel} ${send.preFader ? "페이더 전" : "페이더 후"}`}
+          aria-label={`${controlLabel} ${send.preFader ? t("mixer.preFader") : t("mixer.postFader")}`}
           aria-pressed={send.preFader}
-          title={send.preFader ? "Pre-fader send" : "Post-fader send"}
+          title={send.preFader ? t("mixer.preFaderTitle") : t("mixer.postFaderTitle")}
           onClick={(event) => {
             event.stopPropagation();
             updateSend(sourceTrack.id, send.targetTrackId, {
@@ -81,13 +101,13 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
             });
           }}
         >
-          {send.preFader ? "Pre" : "Post"}
+          {send.preFader ? t("mixer.preShort") : t("mixer.postShort")}
         </button>
         <button
           type="button"
           className={s.removeSend}
-          aria-label={`${controlLabel} 제거`}
-          title="Send 제거"
+          aria-label={t("mixer.removeSend", { control: controlLabel })}
+          title={t("mixer.removeSendTitle")}
           onClick={(event) => {
             event.stopPropagation();
             removeSend(sourceTrack.id, send.targetTrackId);
@@ -97,6 +117,19 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
         </button>
       </div>
       <div className={s.sendLevelRow}>
+        {automated && (
+          <button
+            type="button"
+            className={s.automated}
+            aria-label={t("automation.removalConfirm", { target: controlLabel })}
+            onClick={(event) => {
+              event.stopPropagation();
+              removeAutomationForManualControl(automationTarget);
+            }}
+          >
+            {t("automation.badge")}
+          </button>
+        )}
         <input
           className={s.sendLevel}
           type="range"
@@ -104,9 +137,12 @@ function SendControl({ send, sourceTrack, routingTargets }: SendControlProps) {
           max={FADER_MAX_DB}
           step={0.5}
           value={send.amountDb}
-          aria-label={`${controlLabel} 레벨 (dB)`}
+          disabled={automated}
+          aria-label={t("mixer.sendLevel", { control: controlLabel })}
           aria-valuetext={
-            send.amountDb > FADER_MIN_DB ? `${send.amountDb.toFixed(1)} 데시벨` : "음소거 수준"
+            send.amountDb > FADER_MIN_DB
+              ? t("mixer.decibelValue", { value: send.amountDb.toFixed(1) })
+              : t("mixer.muteLevel")
           }
           onChange={(event) =>
             updateSend(sourceTrack.id, send.targetTrackId, {
@@ -125,8 +161,13 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   const isSelected = useUiStore((state) => state.selectedTrackId === track.id);
   const selectTrack = useUiStore((state) => state.selectTrack);
   const updateMixer = useProjectStore((state) => state.updateTrackMixer);
+  const removeAutomationForManualControl = useProjectStore(
+    (state) => state.removeAutomationForManualControl,
+  );
   const addSend = useProjectStore((state) => state.addSend);
   const upsertDevice = useProjectStore((state) => state.upsertDevice);
+  const recordingPhase = useRecordingStore((state) => state.phase);
+  const armLocked = recordingPhase !== "idle" && recordingPhase !== "error";
   const faderRef = useRef<HTMLDivElement | null>(null);
   const activeFaderPointerRef = useRef<{
     id: number;
@@ -140,8 +181,27 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   const sendTargets = routingTargets.filter((target) => target.id !== track.id);
   const usedTargetIds = new Set(track.mixer.sends.map((send) => send.targetTrackId));
   const nextSendTarget = sendTargets.find((target) => !usedTargetIds.has(target.id));
+  const volumeAutomated = useProjectStore((state) =>
+    state.project.automation.some(
+      (lane) =>
+        lane.points.length > 0 &&
+        lane.target.kind === "trackVolume" &&
+        lane.target.trackId === track.id,
+    ),
+  );
+  const panAutomated = useProjectStore((state) =>
+    state.project.automation.some(
+      (lane) =>
+        lane.points.length > 0 &&
+        lane.target.kind === "trackPan" &&
+        lane.target.trackId === track.id,
+    ),
+  );
+  const volumeTarget = { kind: "trackVolume" as const, trackId: track.id };
+  const panTarget = { kind: "trackPan" as const, trackId: track.id };
 
   const updateFaderFromClientY = (clientY: number): void => {
+    if (volumeAutomated) return;
     const trackElement = faderRef.current;
     if (!trackElement) return;
     const rect = trackElement.getBoundingClientRect();
@@ -150,6 +210,7 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   };
 
   const onFaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (volumeAutomated) return;
     event.preventDefault();
     event.stopPropagation();
     activeFaderPointerRef.current = {
@@ -196,6 +257,7 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   };
 
   const onFaderKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (volumeAutomated) return;
     let nextDb: number | null = null;
     if (event.key === "ArrowUp" || event.key === "ArrowRight") {
       nextDb = track.mixer.volumeDb + (event.shiftKey ? 3 : 1);
@@ -215,14 +277,14 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
   return (
     <section
       className={`${s.strip} ${isMaster ? s.master : ""} ${isSelected ? s.selected : ""}`}
-      aria-label={`${track.name} 채널`}
+      aria-label={t("mixer.channel", { track: track.name })}
       onClick={() => selectTrack(track.id)}
     >
       <div className={s.colorBand} style={{ background: track.color }} />
       <div className={s.name} title={track.name}>
         {track.name}
       </div>
-      <div className={s.inserts} aria-label={`${track.name} 인서트`}>
+      <div className={s.inserts} aria-label={t("mixer.inserts", { track: track.name })}>
         {track.devices.slice(0, 4).map((device) => (
           <div
             key={device.id}
@@ -237,7 +299,7 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
             type="button"
             key={`empty-${index}`}
             className={`${s.insertSlot} ${s.empty}`}
-            aria-label={`${track.name}에 EQ 인서트 추가`}
+            aria-label={t("mixer.addEqInsert", { track: track.name })}
             onClick={(event) => {
               event.stopPropagation();
               upsertDevice(track.id, "eq3");
@@ -249,14 +311,15 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
       </div>
 
       {!isMaster ? (
-        <div className={s.sends} aria-label={`${track.name} 센드`}>
-          <div className={s.sectionTitle}>Sends</div>
-          {track.mixer.sends.map((send) => (
+        <div className={s.sends} aria-label={t("mixer.sends", { track: track.name })}>
+          <div className={s.sectionTitle}>{t("mixer.sendsHeading")}</div>
+          {track.mixer.sends.map((send, sendIndex) => (
             <SendControl
               key={send.targetTrackId}
               send={send}
               sourceTrack={track}
               routingTargets={sendTargets}
+              sendIndex={sendIndex}
             />
           ))}
           <button
@@ -265,25 +328,29 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
             disabled={!nextSendTarget}
             aria-label={
               nextSendTarget
-                ? `${track.name}에서 ${nextSendTarget.name}(으)로 센드 추가`
-                : `${track.name}에 추가할 수 있는 센드 없음`
+                ? t("mixer.addSend", { track: track.name, target: nextSendTarget.name })
+                : t("mixer.noAvailableSend", { track: track.name })
             }
-            title={nextSendTarget ? `Send to ${nextSendTarget.name}` : "사용 가능한 bus가 없습니다"}
+            title={
+              nextSendTarget ? t("mixer.sendTo", { target: nextSendTarget.name }) : t("mixer.noBus")
+            }
             onClick={(event) => {
               event.stopPropagation();
               if (nextSendTarget) addSend(track.id, nextSendTarget.id);
             }}
           >
-            + Send
+            {t("mixer.addSendButton")}
           </button>
         </div>
       ) : (
         <div className={s.masterSafety}>
-          <div className={s.sectionTitle}>Output safety</div>
+          <div className={s.sectionTitle}>{t("mixer.outputSafety")}</div>
           <button
             type="button"
             className={`${s.softClipper} ${track.mixer.softClipperBypass ? s.bypassed : ""}`}
-            aria-label={`마스터 소프트 클리퍼 ${track.mixer.softClipperBypass ? "꺼짐" : "켜짐"}`}
+            aria-label={t("mixer.softClipperState", {
+              state: track.mixer.softClipperBypass ? t("common.off") : t("common.on"),
+            })}
             aria-pressed={track.mixer.softClipperBypass ?? false}
             onClick={(event) => {
               event.stopPropagation();
@@ -292,13 +359,28 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
               });
             }}
           >
-            Soft clip {track.mixer.softClipperBypass ? "Off" : "On"}
+            {track.mixer.softClipperBypass ? t("mixer.softClipOff") : t("mixer.softClipOn")}
           </button>
         </div>
       )}
 
       <label className={s.panLabel}>
-        Pan
+        {t("mixer.pan")}
+        {panAutomated && (
+          <button
+            type="button"
+            className={s.automated}
+            aria-label={t("automation.removalConfirm", {
+              target: t("mixer.panControl", { track: track.name }),
+            })}
+            onClick={(event) => {
+              event.stopPropagation();
+              removeAutomationForManualControl(panTarget);
+            }}
+          >
+            {t("automation.badge")}
+          </button>
+        )}
         <input
           className={s.pan}
           type="range"
@@ -306,41 +388,62 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
           max={1}
           step={0.01}
           value={track.mixer.pan}
-          aria-label={`${track.name} 팬`}
+          disabled={panAutomated}
+          aria-label={t("mixer.panControl", { track: track.name })}
           aria-valuetext={
             track.mixer.pan === 0
-              ? "가운데"
+              ? t("mixer.panCenter")
               : track.mixer.pan < 0
-                ? `왼쪽 ${Math.round(Math.abs(track.mixer.pan) * 100)} 퍼센트`
-                : `오른쪽 ${Math.round(track.mixer.pan * 100)} 퍼센트`
+                ? t("mixer.panLeft", {
+                    value: Math.round(Math.abs(track.mixer.pan) * 100),
+                  })
+                : t("mixer.panRight", { value: Math.round(track.mixer.pan * 100) })
           }
           onChange={(event) => updateMixer(track.id, { pan: Number(event.target.value) })}
           onClick={(event) => event.stopPropagation()}
         />
       </label>
       <div className={s.faderArea}>
+        {volumeAutomated && (
+          <button
+            type="button"
+            className={s.automated}
+            aria-label={t("automation.removalConfirm", {
+              target: t("mixer.volumeControl", { track: track.name }),
+            })}
+            onClick={(event) => {
+              event.stopPropagation();
+              removeAutomationForManualControl(volumeTarget);
+            }}
+          >
+            {t("automation.badge")}
+          </button>
+        )}
         <Meter trackId={track.id} height={FADER_HEIGHT} width={6} />
         <div
           ref={faderRef}
           className={s.faderTrack}
           style={{ height: FADER_HEIGHT }}
           role="slider"
-          tabIndex={0}
-          aria-label={`${track.name} 볼륨`}
+          tabIndex={volumeAutomated ? -1 : 0}
+          aria-disabled={volumeAutomated}
+          aria-label={t("mixer.volumeControl", { track: track.name })}
           aria-valuemin={FADER_MIN_DB}
           aria-valuemax={FADER_MAX_DB}
           aria-valuenow={track.mixer.volumeDb}
           aria-valuetext={
             track.mixer.volumeDb > FADER_MIN_DB
-              ? `${track.mixer.volumeDb.toFixed(1)} 데시벨`
-              : "음소거 수준"
+              ? t("mixer.decibelValue", { value: track.mixer.volumeDb.toFixed(1) })
+              : t("mixer.muteLevel")
           }
           onPointerDown={onFaderPointerDown}
           onPointerMove={onFaderPointerMove}
           onPointerUp={stopFaderDrag}
           onPointerCancel={stopFaderDrag}
           onLostPointerCapture={stopFaderDrag}
-          onDoubleClick={() => updateMixer(track.id, { volumeDb: 0 })}
+          onDoubleClick={() => {
+            if (!volumeAutomated) updateMixer(track.id, { volumeDb: 0 });
+          }}
           onKeyDown={onFaderKeyDown}
         >
           <div
@@ -355,27 +458,59 @@ function ChannelStripComponent({ track, routingTargets }: Props) {
           <button
             type="button"
             className={`${s.msBtn} ${track.mixer.muted ? s.on : ""}`}
-            aria-label={`${track.name} 음소거 ${track.mixer.muted ? "켜짐" : "꺼짐"}`}
+            aria-label={t("mixer.muteState", {
+              track: track.name,
+              state: track.mixer.muted ? t("common.on") : t("common.off"),
+            })}
             aria-pressed={track.mixer.muted}
             onClick={(event) => {
               event.stopPropagation();
               updateMixer(track.id, { muted: !track.mixer.muted });
             }}
           >
-            {track.mixer.muted ? "M ✓" : "M"}
+            {track.mixer.muted ? t("mixer.muteOn") : t("mixer.muteOff")}
           </button>
           {track.type !== "bus" ? (
             <button
               type="button"
               className={`${s.msBtn} ${s.solo} ${track.mixer.soloed ? s.on : ""}`}
-              aria-label={`${track.name} 솔로 ${track.mixer.soloed ? "켜짐" : "꺼짐"}`}
+              aria-label={t("mixer.soloState", {
+                track: track.name,
+                state: track.mixer.soloed ? t("common.on") : t("common.off"),
+              })}
               aria-pressed={track.mixer.soloed}
               onClick={(event) => {
                 event.stopPropagation();
                 updateMixer(track.id, { soloed: !track.mixer.soloed });
               }}
             >
-              {track.mixer.soloed ? "S ✓" : "S"}
+              {track.mixer.soloed ? t("mixer.soloOn") : t("mixer.soloOff")}
+            </button>
+          ) : null}
+          {track.type === "audio" || track.type === "instrument" || track.type === "drum" ? (
+            <button
+              type="button"
+              className={`${s.msBtn} ${track.mixer.armed ? s.on : ""}`}
+              title={armLocked ? t("recording.armLockedTitle") : t("timeline.recordArm")}
+              aria-label={
+                armLocked
+                  ? t("recording.armLockedState", {
+                      track: track.name,
+                      state: track.mixer.armed ? t("common.on") : t("common.off"),
+                    })
+                  : t("mixer.recordArmState", {
+                      track: track.name,
+                      state: track.mixer.armed ? t("common.on") : t("common.off"),
+                    })
+              }
+              aria-pressed={track.mixer.armed}
+              disabled={armLocked}
+              onClick={(event) => {
+                event.stopPropagation();
+                updateMixer(track.id, { armed: !track.mixer.armed });
+              }}
+            >
+              {track.mixer.armed ? t("timeline.recordArmOn") : t("timeline.recordArmOff")}
             </button>
           ) : null}
         </div>

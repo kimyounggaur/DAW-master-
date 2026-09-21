@@ -10,7 +10,7 @@ import {
 function projectFixture(): Project {
   return {
     id: "project",
-    version: 2,
+    version: 3,
     meta: {
       title: "Test",
       bpm: 120,
@@ -34,12 +34,31 @@ function projectFixture(): Project {
       },
     ],
     clips: {
-      a: { id: "a", trackId: "track", type: "midi", name: "A", startBeat: 2, lengthBeats: 4, loop: false, notes: [] },
-      b: { id: "b", trackId: "track", type: "midi", name: "B", startBeat: 10, lengthBeats: 2, loop: false, notes: [] },
+      a: {
+        id: "a",
+        trackId: "track",
+        type: "midi",
+        name: "A",
+        startBeat: 2,
+        lengthBeats: 4,
+        loop: false,
+        notes: [],
+      },
+      b: {
+        id: "b",
+        trackId: "track",
+        type: "midi",
+        name: "B",
+        startBeat: 10,
+        lengthBeats: 2,
+        loop: false,
+        notes: [],
+      },
     },
     scenes: [],
     arrangement: { lengthBars: 8 },
     markers: [],
+    automation: [],
   };
 }
 
@@ -47,14 +66,23 @@ describe("render plan", () => {
   it("resolves whole, loop and selected clip ranges", () => {
     const project = projectFixture();
     expect(resolveBounceRange(project, { mode: "whole" })).toEqual({ startBeat: 0, endBeat: 32 });
-    expect(resolveBounceRange(project, { mode: "loop", loop: { startBeat: 4, endBeat: 12 } })).toEqual({ startBeat: 4, endBeat: 12 });
-    expect(resolveBounceRange(project, { mode: "selection", selectedClipIds: ["a", "b"] })).toEqual({ startBeat: 2, endBeat: 12 });
+    expect(
+      resolveBounceRange(project, { mode: "loop", loop: { startBeat: 4, endBeat: 12 } }),
+    ).toEqual({ startBeat: 4, endBeat: 12 });
+    expect(resolveBounceRange(project, { mode: "selection", selectedClipIds: ["a", "b"] })).toEqual(
+      { startBeat: 2, endBeat: 12 },
+    );
   });
 
   it("falls back to the whole arrangement for an invalid range", () => {
     const project = projectFixture();
-    expect(resolveBounceRange(project, { mode: "selection", selectedClipIds: [] })).toEqual({ startBeat: 0, endBeat: 32 });
-    expect(resolveBounceRange(project, { mode: "loop", loop: { startBeat: 8, endBeat: 4 } })).toEqual({ startBeat: 0, endBeat: 32 });
+    expect(resolveBounceRange(project, { mode: "selection", selectedClipIds: [] })).toEqual({
+      startBeat: 0,
+      endBeat: 32,
+    });
+    expect(
+      resolveBounceRange(project, { mode: "loop", loop: { startBeat: 8, endBeat: 4 } }),
+    ).toEqual({ startBeat: 0, endBeat: 32 });
   });
 
   it("combines the longest reverb and release and caps user tail at ten seconds", () => {

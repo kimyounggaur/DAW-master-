@@ -1,12 +1,21 @@
 import type { AudioDevice, Param } from "./types";
+import { t } from "@/i18n";
 
 export const COMPRESSOR_PARAMS: readonly Param[] = [
-  { id: "threshold", label: "Threshold", min: -60, max: 0, default: -18, scale: "linear", unit: "dB" },
-  { id: "ratio", label: "Ratio", min: 1, max: 20, default: 4, scale: "linear" },
-  { id: "knee", label: "Knee", min: 0, max: 40, default: 30, scale: "linear", unit: "dB" },
-  { id: "attack", label: "Attack", min: 0, max: 1, default: 0.003, scale: "linear", unit: "s" },
-  { id: "release", label: "Release", min: 0.01, max: 1, default: 0.25, scale: "linear", unit: "s" },
-  { id: "makeup", label: "Makeup", min: 0, max: 24, default: 0, scale: "linear", unit: "dB" },
+  {
+    id: "threshold",
+    label: t("device.param.threshold"),
+    min: -60,
+    max: 0,
+    default: -18,
+    scale: "linear",
+    unit: "dB",
+  },
+  { id: "ratio", label: t("device.param.ratio"), min: 1, max: 20, default: 4, scale: "linear" },
+  { id: "knee", label: t("device.param.knee"), min: 0, max: 40, default: 30, scale: "linear", unit: "dB" },
+  { id: "attack", label: t("device.param.attack"), min: 0, max: 1, default: 0.003, scale: "linear", unit: "s" },
+  { id: "release", label: t("device.param.release"), min: 0.01, max: 1, default: 0.25, scale: "linear", unit: "s" },
+  { id: "makeup", label: t("device.param.makeup"), min: 0, max: 24, default: 0, scale: "linear", unit: "dB" },
 ];
 
 export function createCompressor(ctx: BaseAudioContext): AudioDevice {
@@ -41,6 +50,15 @@ export function createCompressor(ctx: BaseAudioContext): AudioDevice {
     write(comp.release, values.release ?? 0.25, immediate);
     write(makeup.gain, Math.pow(10, (values.makeup ?? 0) / 20), immediate);
   };
+  const applyOne = (id: string, immediate: boolean) => {
+    if (id === "threshold") write(comp.threshold, values.threshold ?? -18, immediate);
+    else if (id === "ratio") write(comp.ratio, values.ratio ?? 4, immediate);
+    else if (id === "knee") write(comp.knee, values.knee ?? 30, immediate);
+    else if (id === "attack") write(comp.attack, values.attack ?? 0.003, immediate);
+    else if (id === "release") write(comp.release, values.release ?? 0.25, immediate);
+    else if (id === "makeup")
+      write(makeup.gain, Math.pow(10, (values.makeup ?? 0) / 20), immediate);
+  };
   apply(true);
 
   return {
@@ -48,7 +66,17 @@ export function createCompressor(ctx: BaseAudioContext): AudioDevice {
     input,
     output,
     params: [...COMPRESSOR_PARAMS],
-    set: (id, v) => { values[id] = v; apply(false); },
+    automationParams: {
+      threshold: comp.threshold,
+      ratio: comp.ratio,
+      knee: comp.knee,
+      attack: comp.attack,
+      release: comp.release,
+    },
+    set: (id, v) => {
+      values[id] = v;
+      applyOne(id, false);
+    },
     get: (id) => values[id] ?? 0,
     setBypass: (b) => {
       dry.gain.setTargetAtTime(b ? 1 : 0, ctx.currentTime, 0.008);

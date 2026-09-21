@@ -4,6 +4,7 @@ import {
   destroyAllTrackNodes,
   destroyTrackNode,
   getSendGainNode,
+  getSendGateNode,
   getTrackNode,
   syncAll,
 } from "@/audio/tracks/trackGraph";
@@ -15,16 +16,13 @@ import {
   type FakeGainNode,
 } from "../helpers/fakeAudioContext";
 import { makeProject } from "../helpers/makeProject";
+import { resolveRealtimeAutomationTarget } from "@/audio/automation/targets";
 
 function id(node: AudioNode): number {
   return (node as unknown as FakeAudioNode).id;
 }
 
-function hasConnection(
-  context: FakeAudioContext,
-  source: AudioNode,
-  target: AudioNode,
-): boolean {
+function hasConnection(context: FakeAudioContext, source: AudioNode, target: AudioNode): boolean {
   return context.connectionCalls.some(
     (call) => call.fromId === id(source) && call.toId === id(target),
   );
@@ -49,18 +47,14 @@ describe("realtime track graph", () => {
             id: "source-a",
             type: "audio",
             mixer: {
-              sends: [
-                { targetTrackId: "reverb", amountDb: -6, preFader: true },
-              ],
+              sends: [{ targetTrackId: "reverb", amountDb: -6, preFader: true }],
             },
           },
           {
             id: "source-b",
             type: "instrument",
             mixer: {
-              sends: [
-                { targetTrackId: "reverb", amountDb: -9, preFader: false },
-              ],
+              sends: [{ targetTrackId: "reverb", amountDb: -9, preFader: false }],
             },
           },
           { id: "reverb", type: "bus" },
@@ -117,13 +111,17 @@ describe("realtime track graph", () => {
     const target = getTrackNode("reverb");
     const sendA = getSendGainNode("source-a", "reverb");
     const sendB = getSendGainNode("source-b", "reverb");
+    const sendGateA = getSendGateNode("source-a", "reverb");
+    const sendGateB = getSendGateNode("source-b", "reverb");
     expect(sourceA && sourceB && target && sendA && sendB).toBeTruthy();
     if (!sourceA || !sourceB || !target || !sendA || !sendB) return;
 
     expect(hasConnection(context, sourceA.preFaderTap, sendA)).toBe(true);
     expect(hasConnection(context, sourceB.postFaderTap, sendB)).toBe(true);
-    expect(hasConnection(context, sendA, target.input)).toBe(true);
-    expect(hasConnection(context, sendB, target.input)).toBe(true);
+    expect(sendGateA && hasConnection(context, sendA, sendGateA)).toBe(true);
+    expect(sendGateA && hasConnection(context, sendGateA, target.input)).toBe(true);
+    expect(sendGateB && hasConnection(context, sendB, sendGateB)).toBe(true);
+    expect(sendGateB && hasConnection(context, sendGateB, target.input)).toBe(true);
     expect(fakeGain(sendA).gain.calls.at(-1)).toMatchObject({
       method: "setTargetAtTime",
       value: dbToLinear(-6),
@@ -145,9 +143,7 @@ describe("realtime track graph", () => {
           mixer: {
             soloed: true,
             volumeDb: -12,
-            sends: [
-              { targetTrackId: "bus", amountDb: -3, preFader: true },
-            ],
+            sends: [{ targetTrackId: "bus", amountDb: -3, preFader: true }],
           },
         },
         {
@@ -155,9 +151,7 @@ describe("realtime track graph", () => {
           type: "audio",
           mixer: {
             volumeDb: -18,
-            sends: [
-              { targetTrackId: "bus", amountDb: -3, preFader: true },
-            ],
+            sends: [{ targetTrackId: "bus", amountDb: -3, preFader: true }],
           },
         },
         { id: "bus", type: "bus" },
@@ -171,18 +165,53 @@ describe("realtime track graph", () => {
     const solo = getTrackNode("solo");
     const sibling = getTrackNode("sibling");
     const siblingSend = getSendGainNode("sibling", "bus");
+    const siblingSendGate = getSendGateNode("sibling", "bus");
     expect(solo && sibling && siblingSend).toBeTruthy();
     if (!solo || !sibling || !siblingSend) return;
 
-    expect(fakeGain(solo.gain).gain.calls.at(-1)?.value).toBeCloseTo(
-      dbToLinear(-12),
-    );
+    expect(fakeGain(solo.gain).gain.calls.at(-1)?.value).toBeCloseTo(dbToLinear(-12));
     expect(fakeGain(solo.output).gain.calls.at(-1)?.value).toBe(1);
-    expect(fakeGain(sibling.gain).gain.calls.at(-1)?.value).toBeCloseTo(
-      dbToLinear(-18),
-    );
+    expect(fakeGain(sibling.gain).gain.calls.at(-1)?.value).toBeCloseTo(dbToLinear(-18));
     expect(fakeGain(sibling.output).gain.calls.at(-1)?.value).toBe(0);
-    expect(fakeGain(siblingSend).gain.calls.at(-1)?.value).toBe(0);
+    expect(fakeGain(siblingSend).gain.calls.at(-1)?.value).toBeCloseTo(dbToLinear(-3));
+    expect(siblingSendGate && fakeGain(siblingSendGate).gain.calls.at(-1)?.value).toBe(0);
+    const volumeBinding = resolveRealtimeAutomationTarget(
+      { kind: "trackVolume", trackId: "sibling" },
+      project,
+    );
+    const sendBinding = resolveRealtimeAutomationTarget(
+      { kind: "trackSend", trackId: "sibling", sendIndex: 0 },
+      project,
+    );
+    expect(volumeBinding?.param).toBe(sibling.gain.gain);
+    expect(volumeBinding?.mapValue(-18)).toBeCloseTo(dbToLinear(-18));
+    expect(sendBinding?.param).toBe(siblingSend.gain);
+    expect(sendBinding?.param).not.toBe(siblingSendGate?.gain);
+  });
+
+  it("treats an empty automation lane as inactive and keeps the mixer base value", () => {
+    const project = structuredClone(useProjectStore.getState().project);
+    const source = project.tracks.find((track) => track.id === "source-a");
+    if (!source) throw new Error("source track missing from fixture");
+    source.mixer.volumeDb = -15;
+    project.automation = [
+      {
+        id: "empty-volume-lane",
+        target: { kind: "trackVolume", trackId: source.id },
+        points: [],
+      },
+    ];
+    useProjectStore.setState({ project });
+
+    syncAll();
+
+    const node = getTrackNode(source.id);
+    expect(node).not.toBeNull();
+    expect(node && fakeGain(node.gain).gain.calls.at(-1)).toMatchObject({
+      method: "setTargetAtTime",
+      value: dbToLinear(-15),
+      timeConstant: 0.01,
+    });
   });
 
   it("removes all send nodes that source from or target a destroyed track", () => {

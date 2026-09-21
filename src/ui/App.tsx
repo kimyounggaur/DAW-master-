@@ -17,11 +17,15 @@ import { ResponsivePanelSheet } from "./responsive/ResponsivePanelSheet";
 import { useResponsiveLayout } from "./responsive/useResponsiveLayout";
 import { PANEL_SIZE_RANGES } from "./responsive/layoutPreferences";
 import { useUiStore } from "@/state/uiStore";
+import { t } from "@/i18n";
 import { engine } from "@/audio/engine";
 import { installMobileAudioLifecycle } from "@/audio/mobileAudioLifecycle";
 import { startTransportClock, stopTransportClock } from "@/audio/transport";
 import { startScheduler, stopScheduler, resyncScheduleAt } from "@/audio/scheduler";
 import { installMetronome } from "@/audio/metronome";
+import { installAutomationScheduler } from "@/audio/automation";
+import { installMidiInput } from "@/audio/midi";
+import { installRecordingLifecycle } from "@/audio/recording";
 import { subscribeMixerSync } from "@/audio/tracks/trackGraph";
 import { installClipScheduler } from "@/audio/clipScheduler";
 import { ensureAllInstruments } from "@/audio/instruments/hosting";
@@ -74,6 +78,8 @@ export function App() {
     const stopSamplePrefetch = installSamplePrefetch();
     const stopProjectFileSession = installProjectFileSession();
     const stopMobileAudioLifecycle = installMobileAudioLifecycle();
+    const stopMidiInput = installMidiInput();
+    const stopRecordingLifecycle = installRecordingLifecycle();
     const unsubAudioClipEdits = subscribeAudioClipEditLifecycle();
     void loadSampleMetadata();
     let disposed = false;
@@ -90,6 +96,9 @@ export function App() {
     let stopMetronome: (() => void) | null = null;
     const stopMixer = subscribeMixerSync();
     const stopDevices = subscribeDeviceSync();
+    // Mixer and device nodes must exist before stopped-position automation is
+    // applied by its engine-ready listener.
+    const stopAutomation = installAutomationScheduler();
     let stopClipScheduler: (() => void) | null = null;
     const unsub = engine.onReady(() => {
       stop = startTransportClock();
@@ -107,6 +116,9 @@ export function App() {
       stopSamplePrefetch();
       stopProjectFileSession();
       stopMobileAudioLifecycle();
+      stopRecordingLifecycle();
+      stopMidiInput();
+      stopAutomation();
       unsubAudioClipEdits();
       if (stop) stop();
       else stopTransportClock();
@@ -170,7 +182,7 @@ export function App() {
             value={leftPanelWidth}
             min={PANEL_SIZE_RANGES.left.min}
             max={PANEL_SIZE_RANGES.left.max}
-            label="브라우저 패널 너비 조절"
+            label={t("workspace.browserResize")}
             onChange={(value) => setPanelSize("left", value)}
             onCommit={persistPanelSizes}
           />
@@ -181,7 +193,7 @@ export function App() {
             value={rightPanelWidth}
             min={PANEL_SIZE_RANGES.right.min}
             max={PANEL_SIZE_RANGES.right.max}
-            label="인스펙터 패널 너비 조절"
+            label={t("workspace.inspectorResize")}
             onChange={(value) => setPanelSize("right", value)}
             onCommit={persistPanelSizes}
           />
@@ -195,7 +207,7 @@ export function App() {
           value={bottomPanelHeight}
           min={PANEL_SIZE_RANGES.bottom.min}
           max={PANEL_SIZE_RANGES.bottom.max}
-          label="하단 에디터 높이 조절"
+          label={t("workspace.editorResize")}
           onChange={(value) => setPanelSize("bottom", value)}
           onCommit={persistPanelSizes}
         />
@@ -204,7 +216,7 @@ export function App() {
       <ResponsivePanelSheet
         open={layoutMode !== "expanded" && overlayPanel === "browser"}
         side="left"
-        title="브라우저"
+        title={t("workspace.browser")}
         onClose={closeOverlayPanel}
       >
         <LeftBrowser />
@@ -212,7 +224,7 @@ export function App() {
       <ResponsivePanelSheet
         open={layoutMode !== "expanded" && overlayPanel === "inspector"}
         side="right"
-        title="인스펙터"
+        title={t("workspace.inspector")}
         onClose={closeOverlayPanel}
       >
         <RightInspector />

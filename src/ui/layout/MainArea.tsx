@@ -1,4 +1,5 @@
 import { ZoomIn, ZoomOut } from "lucide-react";
+import { t } from "@/i18n";
 import { useUiStore, type MainView, type SnapValue } from "@/state/uiStore";
 import { Timeline } from "@/ui/timeline/Timeline";
 import { ClipLauncher } from "@/ui/launcher/ClipLauncher";
@@ -8,14 +9,14 @@ import type { LayoutMode } from "@/ui/responsive/layoutMode";
 import s from "./MainArea.module.css";
 
 const VIEWS: { id: MainView; label: string }[] = [
-  { id: "timeline", label: "타임라인" },
-  { id: "launcher", label: "클립 런처" },
-  { id: "mixer", label: "믹서" },
+  { id: "timeline", label: t("workspace.timeline") },
+  { id: "launcher", label: t("workspace.clipLauncher") },
+  { id: "mixer", label: t("workspace.mixer") },
 ];
 
 const SNAP_OPTIONS: { id: SnapValue; label: string }[] = [
-  { id: "bar", label: "마디" },
-  { id: "beat", label: "박" },
+  { id: "bar", label: t("workspace.bar") },
+  { id: "beat", label: t("workspace.beat") },
   { id: "1/16", label: "1/16" },
 ];
 
@@ -38,7 +39,7 @@ export function MainArea({ layoutMode: layoutModeOverride }: MainAreaProps) {
   return (
     <div className={s.root}>
       <div className={s.tabs}>
-        <div className={s.tabList} role="tablist" aria-label="주 작업 화면">
+        <div className={s.tabList} role="tablist" aria-label={t("workspace.mainRegion")}>
           {VIEWS.map((v) => (
             <button
               key={v.id}
@@ -57,7 +58,7 @@ export function MainArea({ layoutMode: layoutModeOverride }: MainAreaProps) {
         {view === "timeline" ? (
           <>
             <label className={s.snapLabel} htmlFor="timeline-snap">
-              스냅
+              {t("workspace.snap")}
             </label>
             <select
               id="timeline-snap"
@@ -76,7 +77,7 @@ export function MainArea({ layoutMode: layoutModeOverride }: MainAreaProps) {
                 className={s.iconBtn}
                 type="button"
                 onClick={() => setZoom(zoomX / 1.25)}
-                aria-label="줌 아웃"
+                aria-label={t("workspace.zoomOut")}
               >
                 <ZoomOut size={12} />
               </button>
@@ -84,7 +85,7 @@ export function MainArea({ layoutMode: layoutModeOverride }: MainAreaProps) {
                 className={s.iconBtn}
                 type="button"
                 onClick={() => setZoom(zoomX * 1.25)}
-                aria-label="줌 인"
+                aria-label={t("workspace.zoomIn")}
               >
                 <ZoomIn size={12} />
               </button>
@@ -98,12 +99,12 @@ export function MainArea({ layoutMode: layoutModeOverride }: MainAreaProps) {
         role="tabpanel"
         aria-label={
           activeView === "timeline"
-            ? "타임라인"
+            ? t("workspace.timeline")
             : activeView === "launcher"
-              ? "클립 런처"
+              ? t("workspace.clipLauncher")
               : activeView === "mixer"
-                ? "믹서"
-                : "클립 에디터"
+                ? t("workspace.mixer")
+                : t("workspace.clipEditor")
         }
       >
         {activeView === "timeline" ? <Timeline /> : null}

@@ -8,6 +8,7 @@ import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
 import { clipTypeForTrack, isClipTrackCompatible } from "./ClipDragHandler";
 import type { TimelineAccessibilityFocus } from "./TimelineCanvas";
+import { t } from "@/i18n";
 import s from "./Timeline.module.css";
 
 type MoveDirection = "left" | "right" | "up" | "down";
@@ -85,7 +86,7 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       event.stopPropagation();
-      useHistoryStore.getState().pushBefore("키보드로 클립 삭제");
+      useHistoryStore.getState().pushBefore(t("history.keyboardClipDelete"));
       useProjectStore.getState().deleteClips([clipId]);
       useUiStore.getState().selectClips([], "replace");
       onFocusChange(null);
@@ -100,7 +101,7 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
       return;
     event.preventDefault();
     event.stopPropagation();
-    useHistoryStore.getState().pushBefore("키보드로 클립 이동");
+    useHistoryStore.getState().pushBefore(t("history.keyboardClipMove"));
     useProjectStore.getState().updateClips([
       {
         clipId,
@@ -118,7 +119,7 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
     const track = current.tracks.find((candidate) => candidate.id === trackId);
     const clipType = track ? clipTypeForTrack(track.type) : null;
     if (!track || !clipType) return;
-    useHistoryStore.getState().pushBefore("키보드로 클립 만들기");
+    useHistoryStore.getState().pushBefore(t("history.keyboardClipCreate"));
     const clipId = useProjectStore
       .getState()
       .addClip(track.id, clipType, 0, current.meta.timeSig[0]);
@@ -129,10 +130,8 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
   };
 
   return (
-    <div className={s.srOnly} role="group" aria-label="타임라인 접근성 탐색 목록">
-      <p id="timeline-keyboard-help">
-        탭 키로 트랙과 클립을 이동합니다. 엔터 키로 편집하고 화살표 키로 클립을 옮깁니다.
-      </p>
+    <div className={s.srOnly} role="group" aria-label={t("timeline.accessibilityNavigation")}>
+      <p id="timeline-keyboard-help">{t("timeline.keyboardHelp")}</p>
       <ul aria-describedby="timeline-keyboard-help">
         {project.tracks.map((track) => (
           <li key={track.id}>
@@ -140,12 +139,15 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
               type="button"
               data-a11y-track={track.id}
               aria-pressed={selectedTrackId === track.id}
-              aria-label={`${track.name} 트랙, ${track.timelineClips.length}개 클립`}
+              aria-label={t("timeline.trackSummary", {
+                track: track.name,
+                count: track.timelineClips.length,
+              })}
               onFocus={() => onFocusChange({ trackId: track.id, clipId: null })}
               onBlur={() => onFocusChange(null)}
               onClick={() => useUiStore.getState().selectTrack(track.id)}
             >
-              {track.name} 트랙
+              {t("timeline.trackButton", { track: track.name })}
             </button>
             {track.timelineClips.length > 0 ? (
               <ul>
@@ -154,7 +156,13 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
                   if (!clip) return [];
                   const position = beatsToBarPos(clip.startBeat, project.meta.timeSig);
                   const missing = clip.type === "audio" && missingSampleIds.has(clip.sampleId);
-                  const label = `${clip.name} 클립, ${position.bar}마디 ${position.beat}박, 길이 ${clip.lengthBeats.toFixed(2)}박${missing ? ", 샘플 없음" : ""}`;
+                  const label = t("timeline.clipSummary", {
+                    clip: clip.name,
+                    bar: position.bar,
+                    beat: position.beat,
+                    length: clip.lengthBeats.toFixed(2),
+                    missing: missing ? t("timeline.missingSampleSuffix") : "",
+                  });
                   return [
                     <li key={clip.id}>
                       <button
@@ -182,12 +190,12 @@ export function TimelineAccessibility({ onFocusChange }: Props) {
               <button
                 type="button"
                 data-a11y-create-clip={track.id}
-                aria-label={`${track.name} 트랙에 클립 만들기`}
+                aria-label={t("timeline.createClipLabel", { track: track.name })}
                 onFocus={() => onFocusChange({ trackId: track.id, clipId: null })}
                 onBlur={() => onFocusChange(null)}
                 onClick={() => createClip(track.id)}
               >
-                클립 만들기
+                {t("timeline.createClip")}
               </button>
             ) : null}
           </li>

@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useUiStore, type LeftTab } from "@/state/uiStore";
+import { useProjectStore } from "@/state/projectStore";
 import { listSamples, putSample, type SampleMeta } from "@/storage/opfs";
 import { preloadPeaks } from "@/storage/peakCache";
 import { engine } from "@/audio/engine";
+import { t } from "@/i18n";
+import { buildTemplate, type TemplateKind } from "@/ui/onboarding/templates";
 import s from "./LeftBrowser.module.css";
 
 const TABS: { id: LeftTab; label: string }[] = [
-  { id: "samples", label: "샘플" },
-  { id: "instruments", label: "악기" },
-  { id: "effects", label: "이펙트" },
-  { id: "templates", label: "템플릿" },
+  { id: "samples", label: t("browser.samples") },
+  { id: "instruments", label: t("browser.instruments") },
+  { id: "effects", label: t("browser.effects") },
+  { id: "templates", label: t("browser.templates") },
 ];
 
 export function LeftBrowser() {
@@ -18,7 +21,7 @@ export function LeftBrowser() {
 
   return (
     <div className={s.root}>
-      <div className={s.tabs} role="tablist" aria-label="브라우저 종류">
+      <div className={s.tabs} role="tablist" aria-label={t("browser.types")}>
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -65,9 +68,9 @@ function SamplesPanel() {
       try {
         const id = await putSample(f, f.name);
         void preloadPeaks(id);
-        showToast(`임포트: ${f.name}`, "success");
+        showToast(t("browser.importedFile", { name: f.name }), "success");
       } catch {
-        showToast(`실패: ${f.name}`, "error");
+        showToast(t("browser.importFailed", { name: f.name }), "error");
       }
     }
     setSamples(await listSamples());
@@ -81,9 +84,9 @@ function SamplesPanel() {
 
   return (
     <>
-      <div className={s.section}>가져온 샘플</div>
+      <div className={s.section}>{t("browser.importedSamples")}</div>
       {samples.length === 0 ? (
-        <div className={s.placeholder}>샘플이 비어있습니다</div>
+        <div className={s.placeholder}>{t("browser.noSamples")}</div>
       ) : (
         samples.map((sm) => (
           <div
@@ -91,10 +94,16 @@ function SamplesPanel() {
             className={s.item}
             draggable
             onDragStart={(e) => startDrag(e, sm.id)}
-            title={`${sm.name}\n${sm.duration.toFixed(2)}s · ${Math.round(sm.size / 1024)} KB`}
+            title={t("browser.sampleDetails", {
+              name: sm.name,
+              duration: sm.duration.toFixed(2),
+              size: Math.round(sm.size / 1024),
+            })}
           >
             <span className={s.name}>{sm.name || sm.id.slice(0, 8)}</span>
-            <span className={s.meta}>{sm.duration ? sm.duration.toFixed(1) + "s" : ""}</span>
+            <span className={s.meta}>
+              {sm.duration ? t("browser.sampleDuration", { duration: sm.duration.toFixed(1) }) : ""}
+            </span>
           </div>
         ))
       )}
@@ -109,7 +118,7 @@ function SamplesPanel() {
         onChange={onPick}
       />
       <button className={s.upload} type="button" onClick={() => fileInput.current?.click()}>
-        + 오디오 파일 가져오기
+        {t("browser.importAudio")}
       </button>
     </>
   );
@@ -118,15 +127,15 @@ function SamplesPanel() {
 function InstrumentsPanel() {
   return (
     <>
-      <div className={s.section}>내장 악기</div>
+      <div className={s.section}>{t("browser.builtInInstruments")}</div>
       <div
         className={s.item}
         draggable
         data-instrument="simpleSynth"
         onDragStart={(event) => startDeviceDrag(event, "simpleSynth", "instrument")}
       >
-        <span className={s.name}>Simple Synth</span>
-        <span className={s.meta}>Synth</span>
+        <span className={s.name}>{t("browser.simpleSynth")}</span>
+        <span className={s.meta}>{t("browser.synthGroup")}</span>
       </div>
       <div
         className={s.item}
@@ -134,8 +143,8 @@ function InstrumentsPanel() {
         data-instrument="drumSampler"
         onDragStart={(event) => startDeviceDrag(event, "drumSampler", "instrument")}
       >
-        <span className={s.name}>Drum Sampler</span>
-        <span className={s.meta}>Drum</span>
+        <span className={s.name}>{t("browser.drumSampler")}</span>
+        <span className={s.meta}>{t("browser.drumGroup")}</span>
       </div>
     </>
   );
@@ -143,15 +152,19 @@ function InstrumentsPanel() {
 
 function EffectsPanel() {
   const fx = [
-    { kind: "eq3", name: "EQ3", group: "EQ" },
-    { kind: "compressor", name: "Compressor", group: "Dynamics" },
-    { kind: "delay", name: "Delay", group: "Time" },
-    { kind: "reverb", name: "Reverb", group: "Space" },
-    { kind: "limiter", name: "Limiter", group: "Dynamics" },
+    { kind: "eq3", name: t("browser.eq3"), group: t("browser.groupEq") },
+    {
+      kind: "compressor",
+      name: t("browser.compressor"),
+      group: t("browser.groupDynamics"),
+    },
+    { kind: "delay", name: t("browser.delay"), group: t("browser.groupTime") },
+    { kind: "reverb", name: t("browser.reverb"), group: t("browser.groupSpace") },
+    { kind: "limiter", name: t("browser.limiter"), group: t("browser.groupDynamics") },
   ];
   return (
     <>
-      <div className={s.section}>이펙트</div>
+      <div className={s.section}>{t("browser.effects")}</div>
       {fx.map((f) => (
         <div
           key={f.kind}
@@ -181,13 +194,38 @@ function TemplatesPanel() {
   const showToast = useUiStore((st) => st.showToast);
   return (
     <>
-      <div className={s.section}>템플릿</div>
+      <div className={s.section}>{t("browser.templates")}</div>
       <div className={s.templateList}>
-        <TemplateRow id="lofi" name="Lo-fi Beat" desc="90 BPM A minor" onLoad={showToast} />
-        <TemplateRow id="pop" name="Pop Loop" desc="110 BPM C major" onLoad={showToast} />
-        <TemplateRow id="edm" name="EDM Drop" desc="128 BPM F minor" onLoad={showToast} />
-        <TemplateRow id="kpop" name="K-Pop Verse" desc="120 BPM G minor" onLoad={showToast} />
-        <TemplateRow id="empty" name="Empty" desc="비어있는 프로젝트" onLoad={showToast} />
+        <TemplateRow
+          id="lofi"
+          name={t("template.lofiName")}
+          desc={t("template.lofiDescription")}
+          onLoad={showToast}
+        />
+        <TemplateRow
+          id="pop"
+          name={t("template.popName")}
+          desc={t("template.popDescription")}
+          onLoad={showToast}
+        />
+        <TemplateRow
+          id="edm"
+          name={t("template.edmName")}
+          desc={t("template.edmDescription")}
+          onLoad={showToast}
+        />
+        <TemplateRow
+          id="kpop"
+          name={t("template.kpopName")}
+          desc={t("template.kpopDescription")}
+          onLoad={showToast}
+        />
+        <TemplateRow
+          id="empty"
+          name={t("template.emptyName")}
+          desc={t("template.emptyDescription")}
+          onLoad={showToast}
+        />
       </div>
     </>
   );
@@ -199,7 +237,7 @@ function TemplateRow({
   desc,
   onLoad,
 }: {
-  id: import("@/ui/onboarding/templates").TemplateKind;
+  id: TemplateKind;
   name: string;
   desc: string;
   onLoad: (msg: string, kind?: "info" | "error" | "success") => void;
@@ -208,12 +246,10 @@ function TemplateRow({
     <button
       type="button"
       className={s.item}
-      onClick={async () => {
-        const { buildTemplate } = await import("@/ui/onboarding/templates");
-        const { useProjectStore: ps } = await import("@/state/projectStore");
-        if (id === "empty") ps.getState().createEmptyProject();
-        else ps.getState().loadProject(buildTemplate(id));
-        onLoad(`${name} 로드 완료`, "success");
+      onClick={() => {
+        if (id === "empty") useProjectStore.getState().createEmptyProject();
+        else useProjectStore.getState().loadProject(buildTemplate(id));
+        onLoad(t("browser.templateLoaded", { name }), "success");
       }}
       title={desc}
     >

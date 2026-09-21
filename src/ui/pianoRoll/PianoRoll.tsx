@@ -5,6 +5,7 @@ import { newId } from "@/lib/id";
 import { useHistoryStore } from "@/state/historyStore";
 import { useProjectStore } from "@/state/projectStore";
 import { useUiStore } from "@/state/uiStore";
+import { t } from "@/i18n";
 import { PianoRollCanvas, KEY_W, NOTE_H, type CanvasRect } from "./PianoRollCanvas";
 import {
   isPitchInScale,
@@ -248,7 +249,9 @@ export function PianoRoll({ clipId }: Props) {
     const originals = noteSnapshots(current.notes, nextSelection);
     if (originals.size === 0) return;
     const point = canvasPoint(event.currentTarget, event.clientX, event.clientY);
-    useHistoryStore.getState().beginGroup(kind === "velocity" ? "노트 벨로시티" : "노트 편집");
+    useHistoryStore
+      .getState()
+      .beginGroup(kind === "velocity" ? t("history.noteVelocity") : t("history.noteEdit"));
     editPointerRef.current = {
       kind,
       pointerId: event.pointerId,
@@ -288,7 +291,7 @@ export function PianoRoll({ clipId }: Props) {
         return;
       }
       if (hit.kind === "note" || hit.kind === "velocity") {
-        useHistoryStore.getState().pushBefore("터치로 노트 삭제");
+        useHistoryStore.getState().pushBefore(t("history.touchDeleteNote"));
         setNotes(
           clipId,
           current.notes.filter((note) => note.id !== hit.noteId),
@@ -303,7 +306,7 @@ export function PianoRoll({ clipId }: Props) {
           lengthBeats: gridBeats,
           velocity: 0.8,
         };
-        useHistoryStore.getState().pushBefore("터치로 노트 추가");
+        useHistoryStore.getState().pushBefore(t("history.touchAddNote"));
         setNotes(clipId, [...current.notes, note]);
         selectNotes([note.id], "replace");
       }
@@ -313,7 +316,7 @@ export function PianoRoll({ clipId }: Props) {
 
     if (tool === "erase") {
       if (hit.kind === "note" || hit.kind === "velocity") {
-        useHistoryStore.getState().pushBefore("노트 삭제");
+        useHistoryStore.getState().pushBefore(t("history.noteDelete"));
         const current = useProjectStore.getState().project.clips[clipId];
         if (current?.type === "midi") {
           setNotes(
@@ -354,7 +357,7 @@ export function PianoRoll({ clipId }: Props) {
       };
       const current = useProjectStore.getState().project.clips[clipId];
       if (current?.type !== "midi") return;
-      useHistoryStore.getState().beginGroup("노트 그리기");
+      useHistoryStore.getState().beginGroup(t("history.noteDraw"));
       setNotes(clipId, [...current.notes, note]);
       selectNotes([note.id], "replace");
       editPointerRef.current = {
@@ -503,7 +506,7 @@ export function PianoRoll({ clipId }: Props) {
   const onQuantize = (): void => {
     const current = useProjectStore.getState().project.clips[clipId];
     if (!current || current.type !== "midi") return;
-    useHistoryStore.getState().pushBefore("노트 퀀타이즈");
+    useHistoryStore.getState().pushBefore(t("history.noteQuantize"));
     setNotes(
       clipId,
       quantizeNotes(
@@ -531,7 +534,7 @@ export function PianoRoll({ clipId }: Props) {
     event.stopPropagation();
     const current = useProjectStore.getState().project.clips[clipId];
     if (current?.type !== "midi") return;
-    useHistoryStore.getState().pushBefore("노트 삭제");
+    useHistoryStore.getState().pushBefore(t("history.noteDelete"));
     setNotes(
       clipId,
       current.notes.filter((note) => !selected.has(note.id)),
@@ -565,7 +568,7 @@ export function PianoRoll({ clipId }: Props) {
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       event.stopPropagation();
-      useHistoryStore.getState().pushBefore("키보드로 노트 삭제");
+      useHistoryStore.getState().pushBefore(t("history.keyboardDeleteNote"));
       setNotes(
         clipId,
         current.notes.filter((note) => note.id !== noteId),
@@ -580,7 +583,7 @@ export function PianoRoll({ clipId }: Props) {
     if (moved.startBeat === source.startBeat && moved.pitch === source.pitch) return;
     event.preventDefault();
     event.stopPropagation();
-    useHistoryStore.getState().pushBefore("키보드로 노트 이동");
+    useHistoryStore.getState().pushBefore(t("history.keyboardMoveNote"));
     setNotes(
       clipId,
       current.notes.map((note) => (note.id === noteId ? moved : note)),
@@ -599,7 +602,7 @@ export function PianoRoll({ clipId }: Props) {
       ref={rootRef}
       className={s.root}
       role="application"
-      aria-label={`${clip.name} 피아노 롤 편집기`}
+      aria-label={t("piano.editorLabel", { name: clip.name })}
       aria-describedby={`piano-roll-help-${clip.id}`}
       tabIndex={0}
       onKeyDown={onEditorKeyDown}
@@ -609,49 +612,51 @@ export function PianoRoll({ clipId }: Props) {
           <button
             type="button"
             className={`${s.tool} ${tool === "select" ? s.active : ""}`}
-            aria-label="노트 선택 도구"
+            aria-label={t("piano.selectToolLabel")}
             aria-pressed={tool === "select"}
             onClick={() => setTool("select")}
           >
-            선택 (V)
+            {t("piano.selectTool")}
           </button>
           <button
             type="button"
             className={`${s.tool} ${tool === "draw" ? s.active : ""}`}
-            aria-label="노트 그리기 도구"
+            aria-label={t("piano.drawToolLabel")}
             aria-pressed={tool === "draw"}
             onClick={() => setTool("draw")}
           >
-            그리기 (B)
+            {t("piano.drawTool")}
           </button>
           <button
             type="button"
             className={`${s.tool} ${tool === "erase" ? s.active : ""}`}
-            aria-label="노트 지우개 도구"
+            aria-label={t("piano.eraseToolLabel")}
             aria-pressed={tool === "erase"}
             onClick={() => setTool("erase")}
           >
-            지우개 (E)
+            {t("piano.eraseTool")}
           </button>
           <label className={s.field}>
-            <span>격자</span>
+            <span>{t("piano.grid")}</span>
             <select
-              aria-label="노트 격자"
+              aria-label={t("piano.noteGrid")}
               value={quantizeGrid}
               onChange={(event) => setQuantizeGrid(event.target.value as QuantizeGrid)}
             >
               <option value="1/8">1/8</option>
               <option value="1/16">1/16</option>
               <option value="1/32">1/32</option>
-              <option value="1/8T">1/8 셋잇단</option>
-              <option value="1/16T">1/16 셋잇단</option>
+              <option value="1/8T">{t("piano.tripletEight")}</option>
+              <option value="1/16T">{t("piano.tripletSixteen")}</option>
             </select>
           </label>
           <label className={s.field}>
-            <span>강도 {Math.round(quantizeStrength * 100)}%</span>
+            <span>{t("piano.strength", { value: Math.round(quantizeStrength * 100) })}</span>
             <input
-              aria-label="퀀타이즈 강도"
-              aria-valuetext={`${Math.round(quantizeStrength * 100)}퍼센트`}
+              aria-label={t("piano.quantizeStrength")}
+              aria-valuetext={t("common.percent", {
+                value: Math.round(quantizeStrength * 100),
+              })}
               type="range"
               min={0}
               max={1}
@@ -661,19 +666,21 @@ export function PianoRoll({ clipId }: Props) {
             />
           </label>
           <button type="button" className={s.tool} onClick={onQuantize}>
-            퀀타이즈
+            {t("piano.quantize")}
           </button>
         </div>
-        <span className={s.compactHint}>빈 곳을 탭해 추가 · 노트를 탭해 삭제</span>
+        <span className={s.compactHint}>{t("piano.compactHint")}</span>
         <div className={s.spacer} />
         {outOfScaleCount > 0 ? (
-          <span className={s.scaleWarning}>스케일 밖 {outOfScaleCount}</span>
+          <span className={s.scaleWarning}>
+            {t("piano.outOfScaleCount", { count: outOfScaleCount })}
+          </span>
         ) : null}
         <span className={s.meta}>
-          키: {projectKey.tonic} {projectKey.scale}
+          {t("piano.projectKey", { tonic: projectKey.tonic, scale: projectKey.scale })}
         </span>
-        <span className={s.meta}>줌 {Math.round(zoomX)}px/beat</span>
-        <span className={s.meta}>키패딩 {KEY_W}px</span>
+        <span className={s.meta}>{t("piano.zoom", { value: Math.round(zoomX) })}</span>
+        <span className={s.meta}>{t("piano.keyPadding", { value: KEY_W })}</span>
       </div>
       <div ref={wrapRef} className={s.canvasWrap} onWheel={onWheel}>
         <canvas
@@ -688,16 +695,22 @@ export function PianoRoll({ clipId }: Props) {
           onLostPointerCapture={(event) => finishPointer(event.currentTarget, event.pointerId)}
         />
         <canvas ref={overlayRef} className={s.overlayCanvas} aria-hidden="true" />
-        <span className={s.hint}>Ctrl+휠 줌 · Shift+휠 가로 · 드래그 다중 선택 · Del 삭제</span>
+        <span className={s.hint}>{t("piano.interactionHint")}</span>
       </div>
-      <div className={s.srOnly} role="group" aria-label="피아노 롤 노트 탐색 목록">
+      <div className={s.srOnly} role="group" aria-label={t("piano.noteNavigation")}>
         <p id={`piano-roll-help-${clip.id}`}>
-          탭 키로 노트를 이동합니다. 엔터 키로 편집하고 화살표 키로 노트를 옮깁니다.
+          {t("piano.noteNavigationHelp")}
         </p>
         <ul>
           {clip.notes.map((note) => {
             const outOfScale = !isPitchInScale(note.pitch, projectKey);
-            const label = `${midiNoteName(note.pitch)} 노트, 시작 ${note.startBeat.toFixed(2)}박, 길이 ${note.lengthBeats.toFixed(2)}박, 벨로시티 ${Math.round(note.velocity * 100)}퍼센트${outOfScale ? ", 스케일 밖" : ""}`;
+            const label = t("piano.noteLabel", {
+              note: midiNoteName(note.pitch),
+              start: note.startBeat.toFixed(2),
+              length: note.lengthBeats.toFixed(2),
+              velocity: Math.round(note.velocity * 100),
+              outOfScale: outOfScale ? t("piano.outOfScaleSuffix") : "",
+            });
             return (
               <li key={note.id}>
                 <button

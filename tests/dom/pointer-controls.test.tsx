@@ -113,6 +113,41 @@ describe("pointer controls", () => {
     expect(onChange).toHaveBeenLastCalledWith(0.25);
   });
 
+  it("locks an automated knob behind one explicit manual-control action", () => {
+    const onChange = vi.fn();
+    const onRequestManualControl = vi.fn();
+    const param: Param = {
+      id: "mix",
+      label: "Mix",
+      min: 0,
+      max: 1,
+      default: 0.25,
+      scale: "linear",
+    };
+    act(() =>
+      root.render(
+        <Knob
+          param={param}
+          value={0.5}
+          onChange={onChange}
+          automated
+          onRequestManualControl={onRequestManualControl}
+        />,
+      ),
+    );
+    const slider = container.querySelector<HTMLElement>('[role="slider"]');
+    const switchButton = container.querySelector<HTMLButtonElement>("button");
+
+    expect(slider?.getAttribute("aria-disabled")).toBe("true");
+    expect(slider?.tabIndex).toBe(-1);
+    act(() =>
+      slider?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => switchButton?.click());
+    expect(onRequestManualControl).toHaveBeenCalledOnce();
+  });
+
   it("renders native step buttons and keyboard velocity sliders", () => {
     useProjectStore.setState({ project: makeProject({ clipType: "pattern" }) });
     act(() => root.render(<StepSequencer clipId="track-1-clip-1" />));

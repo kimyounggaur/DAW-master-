@@ -134,3 +134,42 @@
   width: 28px;
   margin-left: 2px;
 }
+.automationRow {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  pointer-events: auto;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+}
+.automationToggle,
+.automationEdit {
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-size: 10px;
+}
+.automationToggle {
+  flex: 1;
+  text-align: left;
+}
+.automated {
+  display: inline-grid;
+  place-items: center;
+  min-width: 14px;
+  height: 14px;
+  border: 1px solid var(--accent-2);
+  border-radius: 50%;
+  color: var(--accent-2);
+  font-size: 8px;
+  font-weight: 700;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}

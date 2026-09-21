@@ -48,7 +48,7 @@ describe("recent projects", () => {
 
     const result = await loadRecentProject("legacy");
 
-    expect(result?.project.version).toBe(2);
+    expect(result?.project.version).toBe(3);
     expect(result?.project.id).toBe("legacy");
   });
 

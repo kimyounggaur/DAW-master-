@@ -1,5 +1,6 @@
 import type { MigrationResult } from "@/model/migrations";
 import { migrateWithReport } from "@/model/migrations";
+import { t } from "@/i18n";
 import { getProject, listProjects } from "./indexeddb";
 
 export interface RecentProjectSummary {
@@ -14,7 +15,7 @@ export async function listRecentProjectSummaries(limit = 6): Promise<RecentProje
   return projects
     .map((record) => ({
       id: record.id,
-      title: record.title || "제목 없는 프로젝트",
+      title: record.title || t("project.untitled"),
       updatedAt: record.updatedAt,
       trackCount: record.project.tracks.filter(
         (track) => track.type !== "master" && track.name !== "Metronome",

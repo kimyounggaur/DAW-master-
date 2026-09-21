@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type UnzipFileInfo } from "fflate";
+import { t } from "@/i18n";
 
 export const FLOWDAW_FORMAT_VERSION = 1 as const;
 export const FLOWDAW_MIME_TYPE = "application/x-flowdaw";
@@ -93,16 +94,16 @@ function safeExtension(sample: Pick<ProjectBundleSample, "name" | "type">): stri
 
 function validateSampleMetadata(sample: ProjectBundleSample): void {
   if (!isSha256SampleId(sample.id)) {
-    throw formatError(`샘플 ID가 SHA-256 형식이 아닙니다: ${sample.id}`);
+    throw formatError(t("bundle.sampleIdInvalid", { id: sample.id }));
   }
   if (typeof sample.name !== "string" || sample.name.length === 0 || sample.name.length > 1024) {
-    throw formatError(`샘플 ${sample.id}의 파일 이름이 올바르지 않습니다.`);
+    throw formatError(t("bundle.sampleFileNameInvalid", { id: sample.id }));
   }
   if (typeof sample.type !== "string" || sample.type.length === 0 || sample.type.length > 128) {
-    throw formatError(`샘플 ${sample.id}의 MIME 형식이 올바르지 않습니다.`);
+    throw formatError(t("bundle.sampleMimeInvalid", { id: sample.id }));
   }
   if (!(sample.data instanceof ArrayBuffer) || sample.data.byteLength > MAX_BUNDLE_ENTRY_BYTES) {
-    throw formatError(`샘플 ${sample.id}의 크기가 허용 범위를 벗어났습니다.`);
+    throw formatError(t("bundle.sampleSizeInvalid", { id: sample.id }));
   }
 }
 
@@ -118,10 +119,10 @@ function makeManifest(
   }
   const sampleIds = [...new Set([...declaredSampleIds, ...unique.keys()])];
   if (sampleIds.length > MAX_SAMPLES) {
-    throw formatError(`샘플 수가 최대 ${MAX_SAMPLES.toLocaleString()}개를 초과했습니다.`);
+    throw formatError(t("bundle.sampleLimitExceeded", { count: MAX_SAMPLES.toLocaleString() }));
   }
   for (const id of sampleIds) {
-    if (!isSha256SampleId(id)) throw formatError(`샘플 ID가 SHA-256 형식이 아닙니다: ${id}`);
+    if (!isSha256SampleId(id)) throw formatError(t("bundle.sampleIdInvalid", { id }));
   }
   const descriptors = [...unique.values()].map((sample) => ({
     id: sample.id,
@@ -145,7 +146,7 @@ export function encodeProjectBundle(
   options: EncodeProjectBundleOptions = {},
 ): Uint8Array {
   if (!Number.isFinite(createdAt) || createdAt < 0) {
-    throw formatError("프로젝트 번들의 생성 시각이 올바르지 않습니다.");
+    throw formatError(t("bundle.createdAtInvalid"));
   }
   report(options, 0);
   const manifest = makeManifest(samples, options.sampleIds ?? [], createdAt);
@@ -159,10 +160,18 @@ export function encodeProjectBundle(
     manifestBytes = strToU8(JSON.stringify(manifest));
     projectBytes = strToU8(JSON.stringify(project));
   } catch (error) {
-    throw formatError(`프로젝트 JSON을 직렬화하지 못했습니다: ${error instanceof Error ? error.message : "알 수 없는 오류"}`);
+    throw formatError(
+      t("bundle.projectSerializeFailed", {
+        reason: error instanceof Error ? error.message : t("common.unknownError"),
+      }),
+    );
   }
-  if (manifestBytes.byteLength > MAX_MANIFEST_BYTES) throw formatError("manifest.json이 너무 큽니다.");
-  if (projectBytes.byteLength > MAX_PROJECT_BYTES) throw formatError("project.json이 너무 큽니다.");
+  if (manifestBytes.byteLength > MAX_MANIFEST_BYTES) {
+    throw formatError(t("bundle.manifestTooLarge"));
+  }
+  if (projectBytes.byteLength > MAX_PROJECT_BYTES) {
+    throw formatError(t("bundle.projectJsonTooLarge"));
+  }
 
   const files: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
   files["manifest.json"] = manifestBytes;
@@ -173,7 +182,7 @@ export function encodeProjectBundle(
     if (!sample) return;
     totalBytes += sample.data.byteLength;
     if (totalBytes > MAX_BUNDLE_UNCOMPRESSED_BYTES) {
-      throw formatError("프로젝트 번들의 압축 해제 크기가 허용 범위를 초과했습니다.");
+      throw formatError(t("bundle.unpackedTooLarge"));
     }
     files[descriptor.path] = new Uint8Array(sample.data);
     report(options, 0.05 + ((index + 1) / Math.max(1, manifest.samples.length)) * 0.25);
@@ -184,9 +193,13 @@ export function encodeProjectBundle(
     archive = zipSync(files, { level: 1 });
   } catch (error) {
     if (error instanceof ProjectBundleFormatError) throw error;
-    throw formatError(`프로젝트 번들을 압축하지 못했습니다: ${error instanceof Error ? error.message : "알 수 없는 오류"}`);
+    throw formatError(
+      t("bundle.compressFailed", {
+        reason: error instanceof Error ? error.message : t("common.unknownError"),
+      }),
+    );
   }
-  if (archive.byteLength > MAX_BUNDLE_BYTES) throw formatError("프로젝트 번들 파일이 허용 크기를 초과했습니다.");
+  if (archive.byteLength > MAX_BUNDLE_BYTES) throw formatError(t("bundle.tooLarge"));
   report(options, 1);
   return archive;
 }
@@ -210,13 +223,13 @@ function assertSafeArchivePath(path: string): void {
     hasControlCharacter ||
     path.split("/").some((part) => part === "." || part === "..")
   ) {
-    throw formatError(`안전하지 않은 ZIP 경로입니다: ${path}`);
+    throw formatError(t("bundle.unsafeZipPath", { path }));
   }
 }
 
 function scanArchive(data: Uint8Array, options: BundleCodecProgressOptions): ArchiveScan {
-  if (data.byteLength === 0) throw formatError("비어 있는 .flowdaw 파일입니다.");
-  if (data.byteLength > MAX_BUNDLE_BYTES) throw formatError("프로젝트 번들 파일이 허용 크기를 초과했습니다.");
+  if (data.byteLength === 0) throw formatError(t("bundle.emptyFile"));
+  if (data.byteLength > MAX_BUNDLE_BYTES) throw formatError(t("bundle.tooLarge"));
   const entries = new Map<string, UnzipFileInfo>();
   const samplePaths = new Set<string>();
   let totalBytes = 0;
@@ -226,29 +239,33 @@ function scanArchive(data: Uint8Array, options: BundleCodecProgressOptions): Arc
     coreFiles = unzipSync(data, {
       filter: (entry) => {
         assertSafeArchivePath(entry.name);
-        if (entries.has(entry.name)) throw formatError(`중복된 ZIP 항목입니다: ${entry.name}`);
-        if (entries.size >= MAX_BUNDLE_ENTRIES) throw formatError("ZIP 항목 수가 허용 범위를 초과했습니다.");
+        if (entries.has(entry.name)) {
+          throw formatError(t("bundle.duplicateZipEntry", { name: entry.name }));
+        }
+        if (entries.size >= MAX_BUNDLE_ENTRIES) {
+          throw formatError(t("bundle.zipEntryLimitExceeded"));
+        }
         if (entry.compression !== 0 && entry.compression !== 8) {
-          throw formatError(`지원하지 않는 ZIP 압축 방식입니다: ${entry.name}`);
+          throw formatError(t("bundle.zipCompressionUnsupported", { name: entry.name }));
         }
         if (entry.originalSize > MAX_BUNDLE_ENTRY_BYTES) {
-          throw formatError(`ZIP 항목이 너무 큽니다: ${entry.name}`);
+          throw formatError(t("bundle.zipEntryTooLarge", { name: entry.name }));
         }
         totalBytes += entry.originalSize;
         if (totalBytes > MAX_BUNDLE_UNCOMPRESSED_BYTES) {
-          throw formatError("ZIP 압축 해제 크기가 허용 범위를 초과했습니다.");
+          throw formatError(t("bundle.zipUnpackedTooLarge"));
         }
         const isCore = entry.name === "manifest.json" || entry.name === "project.json";
         const isSample = SAMPLE_PATH.test(entry.name);
         const isSampleDirectory = entry.name === "samples/" && entry.originalSize === 0;
         if (!isCore && !isSample && !isSampleDirectory) {
-          throw formatError(`허용되지 않은 ZIP 항목입니다: ${entry.name}`);
+          throw formatError(t("bundle.zipEntryForbidden", { name: entry.name }));
         }
         if (entry.name === "manifest.json" && entry.originalSize > MAX_MANIFEST_BYTES) {
-          throw formatError("manifest.json이 너무 큽니다.");
+          throw formatError(t("bundle.manifestTooLarge"));
         }
         if (entry.name === "project.json" && entry.originalSize > MAX_PROJECT_BYTES) {
-          throw formatError("project.json이 너무 큽니다.");
+          throw formatError(t("bundle.projectJsonTooLarge"));
         }
         entries.set(entry.name, { ...entry });
         if (isSample) samplePaths.add(entry.name);
@@ -257,7 +274,11 @@ function scanArchive(data: Uint8Array, options: BundleCodecProgressOptions): Arc
     });
   } catch (error) {
     if (error instanceof ProjectBundleFormatError) throw error;
-    throw formatError(`.flowdaw ZIP을 읽지 못했습니다: ${error instanceof Error ? error.message : "알 수 없는 오류"}`);
+    throw formatError(
+      t("bundle.zipReadFailed", {
+        reason: error instanceof Error ? error.message : t("common.unknownError"),
+      }),
+    );
   }
   report(options, 0.3);
   return { coreFiles, entries, samplePaths };
@@ -267,27 +288,34 @@ function parseJson(bytes: Uint8Array, name: string): unknown {
   try {
     return JSON.parse(strFromU8(bytes)) as unknown;
   } catch (error) {
-    throw formatError(`${name} JSON이 올바르지 않습니다: ${error instanceof Error ? error.message : "알 수 없는 오류"}`);
+    throw formatError(
+      t("bundle.jsonInvalid", {
+        name,
+        reason: error instanceof Error ? error.message : t("common.unknownError"),
+      }),
+    );
   }
 }
 
 function parseManifest(value: unknown): ProjectBundleManifest {
   if (!isRecord(value) || value.formatVersion !== FLOWDAW_FORMAT_VERSION) {
-    throw formatError("지원하지 않는 .flowdaw 파일 형식입니다.");
+    throw formatError(t("bundle.formatUnsupported"));
   }
   if (!Array.isArray(value.samples) || !Array.isArray(value.sampleIds)) {
-    throw formatError(".flowdaw manifest의 샘플 목록이 올바르지 않습니다.");
+    throw formatError(t("bundle.manifestSamplesInvalid"));
   }
   if (value.samples.length > MAX_SAMPLES || value.sampleIds.length > MAX_SAMPLES) {
-    throw formatError(".flowdaw manifest의 샘플 수가 허용 범위를 초과했습니다.");
+    throw formatError(t("bundle.manifestSampleLimitExceeded"));
   }
   const sampleIds: string[] = [];
   const seenIds = new Set<string>();
   for (const candidate of value.sampleIds) {
     if (typeof candidate !== "string" || !isSha256SampleId(candidate)) {
-      throw formatError(".flowdaw manifest에 SHA-256 형식이 아닌 샘플 ID가 있습니다.");
+      throw formatError(t("bundle.manifestSampleIdInvalid"));
     }
-    if (seenIds.has(candidate)) throw formatError(`.flowdaw manifest에 중복 샘플 ID가 있습니다: ${candidate}`);
+    if (seenIds.has(candidate)) {
+      throw formatError(t("bundle.manifestSampleIdDuplicate", { id: candidate }));
+    }
     seenIds.add(candidate);
     sampleIds.push(candidate);
   }
@@ -309,18 +337,18 @@ function parseManifest(value: unknown): ProjectBundleManifest {
       typeof candidate.path !== "string" ||
       !SAMPLE_PATH.test(candidate.path)
     ) {
-      throw formatError(".flowdaw manifest에 올바르지 않은 샘플 설명이 있습니다.");
+      throw formatError(t("bundle.manifestDescriptorInvalid"));
     }
     assertSafeArchivePath(candidate.path);
     const expectedPrefix = `samples/${candidate.id}.`;
     if (!candidate.path.startsWith(expectedPrefix)) {
-      throw formatError(`샘플 경로와 해시 ID가 일치하지 않습니다: ${candidate.path}`);
+      throw formatError(t("bundle.samplePathHashMismatch", { path: candidate.path }));
     }
     if (!seenIds.has(candidate.id)) {
-      throw formatError(`설명된 샘플이 sampleIds에 없습니다: ${candidate.id}`);
+      throw formatError(t("bundle.sampleNotDeclared", { id: candidate.id }));
     }
     if (descriptorIds.has(candidate.id) || descriptorPaths.has(candidate.path)) {
-      throw formatError(`.flowdaw manifest에 중복 샘플 설명이 있습니다: ${candidate.id}`);
+      throw formatError(t("bundle.sampleDescriptorDuplicate", { id: candidate.id }));
     }
     descriptorIds.add(candidate.id);
     descriptorPaths.add(candidate.path);
@@ -339,7 +367,7 @@ function parseManifest(value: unknown): ProjectBundleManifest {
     !Number.isFinite(value.createdAt) ||
     value.createdAt < 0
   ) {
-    throw formatError(".flowdaw manifest의 앱 버전 또는 생성 시각이 올바르지 않습니다.");
+    throw formatError(t("bundle.manifestMetadataInvalid"));
   }
   return {
     formatVersion: FLOWDAW_FORMAT_VERSION,
@@ -358,13 +386,15 @@ export function decodeProjectBundle(
   const manifestBytes = coreFiles["manifest.json"];
   const projectBytes = coreFiles["project.json"];
   if (!manifestBytes || !projectBytes) {
-    throw formatError(".flowdaw 파일에 manifest.json 또는 project.json이 없습니다.");
+    throw formatError(t("bundle.requiredFilesMissing"));
   }
   const manifest = parseManifest(parseJson(manifestBytes, "manifest.json"));
   const project = parseJson(projectBytes, "project.json");
   const descriptorPaths = new Set(manifest.samples.map((sample) => sample.path));
   for (const path of samplePaths) {
-    if (!descriptorPaths.has(path)) throw formatError(`manifest에 없는 샘플 파일이 포함되어 있습니다: ${path}`);
+    if (!descriptorPaths.has(path)) {
+      throw formatError(t("bundle.undeclaredSampleFile", { path }));
+    }
   }
   report(options, 0.4);
 
@@ -382,7 +412,11 @@ export function decodeProjectBundle(
       });
     } catch (error) {
       if (error instanceof ProjectBundleFormatError) throw error;
-      throw formatError(`샘플 파일을 압축 해제하지 못했습니다: ${error instanceof Error ? error.message : "알 수 없는 오류"}`);
+      throw formatError(
+        t("bundle.sampleUnpackFailed", {
+          reason: error instanceof Error ? error.message : t("common.unknownError"),
+        }),
+      );
     }
   }
   const samples: ProjectBundleSample[] = [];

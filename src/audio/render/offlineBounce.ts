@@ -7,23 +7,16 @@ import { computeAudioClipWindow } from "@/audio/clipPlaybackMath";
 import { createDevice } from "@/audio/devices/registry";
 import type { AudioDevice } from "@/audio/devices/types";
 import { createSoftClipCurve, dbToLinear } from "@/audio/engine";
-import {
-  createDrumSampler,
-  type DrumSampler,
-} from "@/audio/instruments/drumSampler";
-import {
-  createSimpleSynth,
-  type SimpleSynth,
-} from "@/audio/instruments/simpleSynth";
+import { createDrumSampler, type DrumSampler } from "@/audio/instruments/drumSampler";
+import { createSimpleSynth, type SimpleSynth } from "@/audio/instruments/simpleSynth";
 import { scheduleMetronomeClick } from "@/audio/metronome";
 import { buildValidSendPlan } from "@/audio/tracks/routingRules";
 import { computeEffectiveMute } from "@/audio/tracks/soloState";
+import { scheduleAutomationRange } from "@/audio/automation/schedule";
+import type { AutomationTargetResolver } from "@/audio/automation/targets";
+import { getSchedulableDeviceParams } from "@/audio/devices/registry";
 import { getDecodedSample } from "@/storage/opfs";
-import {
-  resolveRenderPlan,
-  type BounceRangeRequest,
-  type RenderPlan,
-} from "./renderPlan";
+import { resolveRenderPlan, type BounceRangeRequest, type RenderPlan } from "./renderPlan";
 
 export interface BounceOptions {
   sampleRate?: number;
@@ -44,7 +37,7 @@ interface OfflineTrack {
   pan: StereoPannerNode;
   postFaderTap: GainNode;
   output: GainNode;
-  devices: AudioDevice[];
+  devices: Map<string, AudioDevice>;
 }
 
 type OfflineInstrument =
@@ -56,6 +49,11 @@ interface OfflineGraph {
   readonly trackNodes: Map<string, OfflineTrack>;
   readonly instruments: Map<string, OfflineInstrument>;
   readonly transientNodes: AudioNode[];
+  readonly sendLevels: Map<string, GainNode>;
+}
+
+function offlineSendKey(trackId: string, sendIndex: number): string {
+  return `${trackId}\u0000${sendIndex}`;
 }
 
 function abortError(): DOMException {
@@ -71,10 +69,7 @@ function finiteSampleRate(sampleRate: number | undefined): number {
   return Math.max(8_000, Math.min(192_000, Math.round(sampleRate ?? 48_000)));
 }
 
-function buildOfflineGraph(
-  ctx: OfflineAudioContext,
-  project: Project,
-): OfflineGraph {
+function buildOfflineGraph(ctx: OfflineAudioContext, project: Project): OfflineGraph {
   const finalMix = ctx.createGain();
   finalMix.gain.value = 1;
   const softClipper = ctx.createWaveShaper();
@@ -105,7 +100,7 @@ function buildOfflineGraph(
       : 0;
     output.gain.value = effectiveMutes.get(track.id) ? 0 : 1;
 
-    const devices: AudioDevice[] = [];
+    const devices = new Map<string, AudioDevice>();
     let cursor: AudioNode = input;
     for (const state of track.devices) {
       const device = createDevice(state.kind, ctx, {
@@ -120,14 +115,10 @@ function buildOfflineGraph(
       device.setBypass(state.bypass);
       cursor.connect(device.input);
       cursor = device.output;
-      devices.push(device);
+      devices.set(state.id, device);
     }
     cursor.connect(preFaderTap);
-    preFaderTap
-      .connect(gain)
-      .connect(pan)
-      .connect(postFaderTap)
-      .connect(output);
+    preFaderTap.connect(gain).connect(pan).connect(postFaderTap).connect(output);
     trackNodes.set(track.id, {
       input,
       preFaderTap,
@@ -139,7 +130,7 @@ function buildOfflineGraph(
     });
   }
 
-  const masterNode = masterTrack ? trackNodes.get(masterTrack.id) ?? null : null;
+  const masterNode = masterTrack ? (trackNodes.get(masterTrack.id) ?? null) : null;
   for (const track of project.tracks) {
     const node = trackNodes.get(track.id);
     if (!node) continue;
@@ -148,17 +139,24 @@ function buildOfflineGraph(
   }
 
   const transientNodes: AudioNode[] = [softClipper];
-  for (const route of buildValidSendPlan(project.tracks)) {
+  const sendLevels = new Map<string, GainNode>();
+  const validPlan = buildValidSendPlan(project.tracks);
+  for (const route of validPlan) {
     const source = trackNodes.get(route.sourceTrackId);
     const target = trackNodes.get(route.targetTrackId);
     if (!source || !target) continue;
     const sendGain = ctx.createGain();
-    sendGain.gain.value = effectiveMutes.get(route.sourceTrackId)
-      ? 0
-      : dbToLinear(Math.max(-60, Math.min(12, route.amountDb)));
+    const sendGate = ctx.createGain();
+    sendGain.gain.value = dbToLinear(Math.max(-60, Math.min(12, route.amountDb)));
+    sendGate.gain.value = effectiveMutes.get(route.sourceTrackId) ? 0 : 1;
     const tap = route.preFader ? source.preFaderTap : source.postFaderTap;
-    tap.connect(sendGain).connect(target.input);
-    transientNodes.push(sendGain);
+    tap.connect(sendGain).connect(sendGate).connect(target.input);
+    const sourceTrack = project.tracks.find((track) => track.id === route.sourceTrackId);
+    const sendIndex =
+      sourceTrack?.mixer.sends.findIndex((send) => send.targetTrackId === route.targetTrackId) ??
+      -1;
+    if (sendIndex >= 0) sendLevels.set(offlineSendKey(route.sourceTrackId, sendIndex), sendGain);
+    transientNodes.push(sendGain, sendGate);
   }
 
   const instruments = new Map<string, OfflineInstrument>();
@@ -180,7 +178,44 @@ function buildOfflineGraph(
     }
   }
 
-  return { finalMix, trackNodes, instruments, transientNodes };
+  return { finalMix, trackNodes, instruments, transientNodes, sendLevels };
+}
+
+function makeOfflineAutomationResolver(graph: OfflineGraph): AutomationTargetResolver {
+  return (target, project) => {
+    const track = project.tracks.find((candidate) => candidate.id === target.trackId);
+    const node = graph.trackNodes.get(target.trackId);
+    if (!track || !node) return null;
+    if (target.kind === "trackVolume") {
+      return {
+        param: node.gain.gain,
+        mapValue: (value) => dbToLinear(Math.max(-60, Math.min(12, value))),
+      };
+    }
+    if (target.kind === "trackPan") {
+      return { param: node.pan.pan, mapValue: (value) => Math.max(-1, Math.min(1, value)) };
+    }
+    if (target.kind === "trackSend") {
+      const param = graph.sendLevels.get(
+        offlineSendKey(target.trackId, target.sendIndex ?? -1),
+      )?.gain;
+      return param
+        ? { param, mapValue: (value) => dbToLinear(Math.max(-60, Math.min(12, value))) }
+        : null;
+    }
+    if (!("deviceId" in target)) return null;
+    const deviceState = track.devices.find((candidate) => candidate.id === target.deviceId);
+    const device = node.devices.get(target.deviceId);
+    const schema = deviceState
+      ? getSchedulableDeviceParams(deviceState.kind).find(
+          (candidate) => candidate.id === target.paramId,
+        )
+      : undefined;
+    const param = device?.automationParams[target.paramId];
+    return schema && param
+      ? { param, mapValue: (value) => Math.max(schema.min, Math.min(schema.max, value)) }
+      : null;
+  };
 }
 
 async function loadOfflineInstruments(
@@ -188,9 +223,7 @@ async function loadOfflineInstruments(
 ): Promise<void> {
   await Promise.all(
     [...instruments.values()].map((instrument) =>
-      instrument.kind === "drumSampler"
-        ? instrument.impl.load()
-        : Promise.resolve(),
+      instrument.kind === "drumSampler" ? instrument.impl.load() : Promise.resolve(),
     ),
   );
 }
@@ -212,13 +245,8 @@ async function scheduleOfflineAudio(
   if (!buffer) return;
   const rangeEndTime = beatToRenderTime(plan.endBeat, plan, bpm);
   const eventHardStop =
-    event.hardStopBeat === undefined
-      ? undefined
-      : beatToRenderTime(event.hardStopBeat, plan, bpm);
-  const hardStopCtxTime = Math.min(
-    rangeEndTime,
-    eventHardStop ?? Number.POSITIVE_INFINITY,
-  );
+    event.hardStopBeat === undefined ? undefined : beatToRenderTime(event.hardStopBeat, plan, bpm);
+  const hardStopCtxTime = Math.min(rangeEndTime, eventHardStop ?? Number.POSITIVE_INFINITY);
   const playback = computeAudioClipWindow({
     bpm,
     clipLengthBeats: clip.lengthBeats,
@@ -238,11 +266,7 @@ async function scheduleOfflineAudio(
   source.playbackRate.setValueAtTime(playback.playbackRate, playback.startsAt);
   scheduleClipGainEnvelope(gain.gain, clip, bpm, playback);
   source.connect(gain).connect(destination);
-  source.start(
-    playback.startsAt,
-    playback.sourceOffsetSeconds,
-    playback.sourceDurationSeconds,
-  );
+  source.start(playback.startsAt, playback.sourceOffsetSeconds, playback.sourceDurationSeconds);
   source.stop(playback.endsAt);
 }
 
@@ -260,9 +284,17 @@ async function scheduleOfflineEvents(
     includeMetronome: options.includeMetronome ?? false,
   });
   const bpm = project.meta.bpm;
+  scheduleAutomationRange(
+    project,
+    plan.startBeat,
+    plan.endBeat,
+    (beat) => beatToRenderTime(beat, plan, bpm),
+    makeOfflineAutomationResolver(graph),
+    { cancelExisting: true },
+  );
   const masterTrack = project.tracks.find((track) => track.type === "master");
   const metronomeDestination = masterTrack
-    ? graph.trackNodes.get(masterTrack.id)?.input ?? graph.finalMix
+    ? (graph.trackNodes.get(masterTrack.id)?.input ?? graph.finalMix)
     : graph.finalMix;
 
   for (const event of events) {
@@ -296,10 +328,7 @@ async function scheduleOfflineEvents(
           event.velocity,
           beatToRenderTime(event.beat, plan, bpm),
         );
-        instrument.impl.noteOff(
-          event.pitch,
-          beatToRenderTime(event.endBeat, plan, bpm),
-        );
+        instrument.impl.noteOff(event.pitch, beatToRenderTime(event.endBeat, plan, bpm));
       }
     } else {
       await scheduleOfflineAudio(ctx, event, trackNode.input, plan, bpm);
@@ -333,9 +362,7 @@ export async function renderOfflineContextWithCheckpoints(
       throwIfAborted(options.signal);
       options.onProgress?.(index / checkpointCount);
       if (index < lastSuspendIndex) {
-        pendingSuspend = ctx.suspend(
-          (durationSeconds * (index + 1)) / checkpointCount,
-        );
+        pendingSuspend = ctx.suspend((durationSeconds * (index + 1)) / checkpointCount);
       }
       await ctx.resume();
     }
@@ -352,7 +379,8 @@ function disposeOfflineGraph(graph: OfflineGraph): void {
   for (const instrument of graph.instruments.values()) instrument.impl.dispose();
   graph.instruments.clear();
   for (const node of graph.trackNodes.values()) {
-    for (const device of node.devices) device.dispose();
+    for (const device of node.devices.values()) device.dispose();
+    node.devices.clear();
     node.input.disconnect();
     node.preFaderTap.disconnect();
     node.gain.disconnect();
@@ -374,9 +402,7 @@ export async function bounceProject(
   const numberOfChannels = options.numChannels ?? 2;
   const plan = resolveRenderPlan(project, {
     ...(options.range === undefined ? {} : { range: options.range }),
-    ...(options.tailSeconds === undefined
-      ? {}
-      : { tailSeconds: options.tailSeconds }),
+    ...(options.tailSeconds === undefined ? {} : { tailSeconds: options.tailSeconds }),
   });
   const frameCount = Math.max(1, Math.ceil(plan.durationSeconds * sampleRate));
   const ctx = new OfflineAudioContext({
@@ -387,11 +413,7 @@ export async function bounceProject(
   const graph = buildOfflineGraph(ctx, project);
   try {
     await scheduleOfflineEvents(ctx, project, graph, plan, options);
-    return await renderOfflineContextWithCheckpoints(
-      ctx,
-      frameCount / sampleRate,
-      options,
-    );
+    return await renderOfflineContextWithCheckpoints(ctx, frameCount / sampleRate, options);
   } finally {
     disposeOfflineGraph(graph);
   }

@@ -2,6 +2,7 @@ import type { MidiClip } from "@/model/clip";
 import type { Note } from "@/model/note";
 import type { Pitch, Scale } from "@/model/project";
 import { setupHiDPI, clear, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
+import { t } from "@/i18n";
 import { isMotionFrameDue, prefersReducedMotion } from "@/ui/common/motionPreference";
 import { isPitchInScale, selectedNoteIdsInRect } from "./noteEditing";
 
@@ -242,7 +243,7 @@ export class PianoRollCanvas {
 
     if (this.previewPitch !== null) {
       const y = this.pitchToY(this.previewPitch);
-      ctx.fillStyle = "rgba(45, 212, 191, 0.28)";
+      ctx.fillStyle = readCssVar("--canvas-accent-overlay-strong");
       ctx.fillRect(0, y, KEY_W, NOTE_H - 1);
     }
 
@@ -255,7 +256,7 @@ export class PianoRollCanvas {
         ctx.beginPath();
         ctx.rect(KEY_W, 0, Math.max(0, this.cssW - KEY_W), this.cssH);
         ctx.clip();
-        ctx.strokeStyle = readCssVar("--accent", "#ff8c3a");
+        ctx.strokeStyle = readCssVar("--accent");
         ctx.lineWidth = 1.2;
         strokeLineV(ctx, x, 0, this.cssH);
         ctx.restore();
@@ -263,8 +264,8 @@ export class PianoRollCanvas {
     }
 
     if (this.marquee) {
-      ctx.fillStyle = "rgba(45, 212, 191, 0.12)";
-      ctx.strokeStyle = readCssVar("--accent-2", "#2dd4bf");
+      ctx.fillStyle = readCssVar("--canvas-accent-overlay");
+      ctx.strokeStyle = readCssVar("--accent-2");
       ctx.setLineDash([4, 3]);
       ctx.fillRect(this.marquee.x, this.marquee.y, this.marquee.width, this.marquee.height);
       ctx.strokeRect(
@@ -281,7 +282,7 @@ export class PianoRollCanvas {
       if (note) {
         const rect = this.noteRect(note);
         ctx.save();
-        ctx.strokeStyle = readCssVar("--focus-ring", readCssVar("--accent-2"));
+        ctx.strokeStyle = readCssVar("--focus-ring");
         ctx.lineWidth = 2;
         ctx.setLineDash([3, 2]);
         ctx.strokeRect(
@@ -301,14 +302,21 @@ export class PianoRollCanvas {
     const clip = this.deps.getClip();
     const key = this.deps.getKey();
     const selected = this.deps.getSelectedNoteIds();
-    const bg0 = readCssVar("--bg-0", "#0e0f12");
-    const bg1 = readCssVar("--bg-1", "#14161b");
-    const bg2 = readCssVar("--bg-2", "#1c1f26");
-    const fg1 = readCssVar("--fg-1", "#a8aebb");
-    const border = readCssVar("--border", "#2a2e38");
-    const accent = readCssVar("--accent", "#ff8c3a");
-    const accent2 = readCssVar("--accent-2", "#2dd4bf");
-    const danger = readCssVar("--danger", "#ef4444");
+    const bg0 = readCssVar("--bg-0");
+    const bg1 = readCssVar("--bg-1");
+    const bg2 = readCssVar("--bg-2");
+    const fg1 = readCssVar("--fg-1");
+    const border = readCssVar("--border");
+    const accent = readCssVar("--accent");
+    const accent2 = readCssVar("--accent-2");
+    const danger = readCssVar("--danger");
+    const keyNaturalInScale = readCssVar("--canvas-key-natural-in-scale");
+    const keyBlack = readCssVar("--canvas-key-black");
+    const keyWhite = readCssVar("--canvas-key-white");
+    const keyBorder = readCssVar("--canvas-key-border");
+    const subtleGrid = readCssVar("--canvas-grid-subtle");
+    const overlayScrim = readCssVar("--canvas-overlay-scrim");
+    const selectedNoteBorder = readCssVar("--canvas-note-selected-border");
     const velocityY = this.velocityLaneY();
 
     clear(ctx, this.cssW, this.cssH, bg0);
@@ -320,18 +328,18 @@ export class PianoRollCanvas {
       const isBlack = BLACK_KEYS.has(pitchMod);
       const inScale = isPitchInScale(pitch, key);
       ctx.fillStyle = isBlack ? bg1 : bg0;
-      if (inScale) ctx.fillStyle = isBlack ? bg2 : "#14171d";
+      if (inScale) ctx.fillStyle = isBlack ? bg2 : keyNaturalInScale;
       ctx.fillRect(KEY_W, y, this.cssW - KEY_W, NOTE_H);
       ctx.strokeStyle = border;
       strokeLineH(ctx, y + NOTE_H - 0.5, KEY_W, this.cssW);
 
-      ctx.fillStyle = isBlack ? "#0a0a0d" : "#dcdee5";
+      ctx.fillStyle = isBlack ? keyBlack : keyWhite;
       ctx.fillRect(0, y, KEY_W, NOTE_H);
-      ctx.strokeStyle = "#2a2a2e";
+      ctx.strokeStyle = keyBorder;
       strokeLineH(ctx, y + NOTE_H - 0.5, 0, KEY_W);
       if (pitchMod === 0) {
         const octave = Math.floor(pitch / 12) - 1;
-        ctx.fillStyle = isBlack ? "#dcdee5" : "#0a0a0d";
+        ctx.fillStyle = isBlack ? keyWhite : keyBlack;
         ctx.font = "10px Inter, system-ui";
         ctx.textBaseline = "middle";
         ctx.fillText(`C${octave}`, 4, y + NOTE_H / 2);
@@ -347,7 +355,7 @@ export class PianoRollCanvas {
       );
       for (let beat = firstBeat; beat <= lastBeat; beat += 1) {
         const x = this.beatToX(beat);
-        ctx.strokeStyle = beat % 4 === 0 ? border : "rgba(255,255,255,0.04)";
+        ctx.strokeStyle = beat % 4 === 0 ? border : subtleGrid;
         strokeLineV(ctx, x, 0, velocityY);
       }
 
@@ -369,6 +377,8 @@ export class PianoRollCanvas {
           danger,
           selected.has(note.id),
           isPitchInScale(note.pitch, key),
+          selectedNoteBorder,
+          overlayScrim,
         );
       }
     }
@@ -377,13 +387,13 @@ export class PianoRollCanvas {
     strokeLineV(ctx, KEY_W, 0, this.cssH);
 
     if (clip && this.cssH > VELOCITY_LANE_H + NOTE_H) {
-      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      ctx.fillStyle = overlayScrim;
       ctx.fillRect(KEY_W, velocityY, this.cssW - KEY_W, VELOCITY_LANE_H);
       ctx.strokeStyle = border;
       strokeLineH(ctx, velocityY, KEY_W, this.cssW);
       ctx.fillStyle = fg1;
       ctx.font = "9px Inter, system-ui";
-      ctx.fillText("Velocity", KEY_W + 4, velocityY + 9);
+      ctx.fillText(t("sequencer.velocity"), KEY_W + 4, velocityY + 9);
 
       for (const note of clip.notes) {
         const x = this.beatToX(note.startBeat);
@@ -404,10 +414,12 @@ function drawNote(
   warningColor: string,
   selected: boolean,
   inScale: boolean,
+  selectedBorderColor: string,
+  normalBorderColor: string,
 ): void {
   ctx.fillStyle = selected ? selectedColor : baseColor;
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
-  ctx.strokeStyle = !inScale ? warningColor : selected ? "#fff" : "rgba(0,0,0,0.4)";
+  ctx.strokeStyle = !inScale ? warningColor : selected ? selectedBorderColor : normalBorderColor;
   ctx.lineWidth = !inScale ? 1.5 : 1;
   ctx.strokeRect(
     rect.x + 0.5,

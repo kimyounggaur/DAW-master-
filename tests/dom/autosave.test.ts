@@ -11,11 +11,7 @@ const db = vi.hoisted(() => ({
 
 vi.mock("@/storage/indexeddb", () => db);
 
-import {
-  AUTOSAVE_DEBOUNCE_MS,
-  loadLatestProject,
-  startAutosave,
-} from "@/storage/autosave";
+import { AUTOSAVE_DEBOUNCE_MS, loadLatestProject, startAutosave } from "@/storage/autosave";
 import { useProjectStore } from "@/state/projectStore";
 import { useRecoveryNoticeStore } from "@/state/recoveryNoticeStore";
 import { useUiStore } from "@/state/uiStore";
@@ -104,7 +100,7 @@ describe("autosave", () => {
 
     await expect(loadLatestProject()).resolves.toBe(true);
 
-    expect(useProjectStore.getState().project.version).toBe(2);
+    expect(useProjectStore.getState().project.version).toBe(3);
     expect(useProjectStore.getState().project.id).toBe("legacy");
   });
 

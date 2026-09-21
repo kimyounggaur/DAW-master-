@@ -2,6 +2,7 @@ import type { PeakData } from "@/audio/render/peaks";
 import { pickLevel } from "@/audio/render/peaks";
 import type { AudioClip } from "@/model/clip";
 import { beatsToSeconds } from "@/model/time";
+import { readCssVar } from "@/lib/canvas";
 
 export const MAX_WAVEFORM_CACHE_ENTRIES = 50;
 
@@ -203,7 +204,7 @@ function drawCachedWaveform(
 
   const center = height / 2;
   const amplitude = Math.max(0, height / 2 - 1);
-  ctx.strokeStyle = "rgba(255,255,255,0.6)";
+  ctx.strokeStyle = readCssVar("--canvas-waveform-stroke");
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let px = 0; px < width; px += 1) {

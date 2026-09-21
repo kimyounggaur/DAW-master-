@@ -3,7 +3,17 @@ import type { Clip } from "@/model/clip";
 import type { Track } from "@/model/track";
 import { setupHiDPI, strokeLineV, strokeLineH, readCssVar } from "@/lib/canvas";
 import { isMotionFrameDue, prefersReducedMotion } from "@/ui/common/motionPreference";
-import { buildLayout, HEADER_W, RULER_H, beatToX, xToBeat, getTrackAtY } from "./timelineGeom";
+import {
+  AUTOMATION_LANE_H,
+  buildLayout,
+  HEADER_W,
+  RULER_H,
+  beatToX,
+  xToBeat,
+  getTrackAtY,
+  getAutomationLaneAtY,
+} from "./timelineGeom";
+import { evaluateAutomationAt } from "@/audio/automation/evaluate";
 import { beatsToBarPos } from "@/model/time";
 import { getPeaksSync, onPeaksReady, preloadPeaks } from "@/storage/peakCache";
 import { getVisibleWaveformRange, waveformCanvasCache } from "./waveformCanvasCache";
@@ -18,6 +28,7 @@ export interface TimelineDeps {
   getPositionBeats: () => number;
   subscribePosition: (listener: (beat: number) => void) => () => void;
   getSelectedClipIds: () => ReadonlySet<string>;
+  getExpandedAutomationLaneIds?: () => ReadonlySet<string>;
   getMissingSampleIds?: () => ReadonlySet<string>;
   getLoop: () => { enabled: boolean; startBeat: number; endBeat: number };
 }
@@ -60,10 +71,21 @@ export interface TimelineAccessibilityFocus {
   readonly clipId: string | null;
 }
 
+interface TimelineContentColors {
+  readonly selection: string;
+  readonly danger: string;
+  readonly foreground: string;
+  readonly clipKindMuted: string;
+  readonly waveformPlaceholder: string;
+  readonly midiNote: string;
+  readonly patternStep: string;
+}
+
 export type HitResult =
   | { kind: "empty"; trackId: string | null; beat: number }
   | { kind: "ruler"; beat: number }
   | { kind: "track-header"; trackId: string }
+  | { kind: "automation-lane"; laneId: string; beat: number }
   | { kind: "clip"; clipId: string; handle: "body" | "right" | "left" };
 
 export class TimelineCanvas {
@@ -161,7 +183,7 @@ export class TimelineCanvas {
   getTrackAtViewportY(y: number): Track | null {
     if (y < RULER_H || y > this.cssH) return null;
     const project = this.deps.getProject();
-    return getTrackAtY(buildLayout(project), project, y + this.deps.getScrollY());
+    return getTrackAtY(this.buildCurrentLayout(project), project, y + this.deps.getScrollY());
   }
 
   destroy(): void {
@@ -175,7 +197,7 @@ export class TimelineCanvas {
 
   hitTest(x: number, y: number, handleRadius = 5): HitResult {
     const project = this.deps.getProject();
-    const layout = buildLayout(project);
+    const layout = this.buildCurrentLayout(project);
     const contentY = y + this.deps.getScrollY();
 
     if (y < RULER_H) {
@@ -186,12 +208,19 @@ export class TimelineCanvas {
     if (x < HEADER_W) {
       const track = getTrackAtY(layout, project, contentY);
       if (track) return { kind: "track-header", trackId: track.id };
+      const lane = getAutomationLaneAtY(layout, project, contentY);
+      if (lane) return { kind: "automation-lane", laneId: lane.id, beat: 0 };
       return { kind: "empty", trackId: null, beat: 0 };
     }
 
     const track = getTrackAtY(layout, project, contentY);
-    if (!track) return { kind: "empty", trackId: null, beat: 0 };
     const beat = xToBeat(x, this.deps.getZoomX(), this.deps.getScrollX());
+    if (!track) {
+      const lane = getAutomationLaneAtY(layout, project, contentY);
+      return lane
+        ? { kind: "automation-lane", laneId: lane.id, beat }
+        : { kind: "empty", trackId: null, beat };
+    }
     for (const clipId of track.timelineClips) {
       const clip = project.clips[clipId];
       if (!clip) continue;
@@ -234,16 +263,16 @@ export class TimelineCanvas {
     if (this.cssW === 0 || this.cssH === 0) return;
     const ctx = this.backgroundCtx;
     const project = this.deps.getProject();
-    const layout = buildLayout(project);
+    const layout = this.buildCurrentLayout(project);
     const zoomX = this.deps.getZoomX();
     const scrollX = this.deps.getScrollX();
     const scrollY = this.deps.getScrollY();
     const timeSig = project.meta.timeSig;
-    const bg0 = readCssVar("--bg-0", "#0e0f12");
-    const bg2 = readCssVar("--bg-2", "#1c1f26");
-    const fg1 = readCssVar("--fg-1", "#a8aebb");
-    const fg2 = readCssVar("--fg-2", "#6b7280");
-    const border = readCssVar("--border", "#2a2e38");
+    const bg0 = readCssVar("--bg-0");
+    const bg2 = readCssVar("--bg-2");
+    const fg1 = readCssVar("--fg-1");
+    const fg2 = readCssVar("--fg-2");
+    const border = readCssVar("--border");
 
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     ctx.fillStyle = bg2;
@@ -262,6 +291,15 @@ export class TimelineCanvas {
       strokeLineH(ctx, top + track.height - 0.5, HEADER_W, this.cssW);
       drawGridForTrack(ctx, top, track.height, zoomX, scrollX, this.cssW, timeSig, bg2, border);
     }
+    for (const lane of project.automation) {
+      const top = layout.automationLaneTops.get(lane.id);
+      if (top === undefined || !isTrackVisible(top, AUTOMATION_LANE_H, scrollY, this.cssH))
+        continue;
+      ctx.fillStyle = bg2;
+      ctx.fillRect(0, top, this.cssW, AUTOMATION_LANE_H);
+      ctx.strokeStyle = border;
+      strokeLineH(ctx, top + AUTOMATION_LANE_H - 0.5, 0, this.cssW);
+    }
     ctx.restore();
     drawRulerTicks(ctx, RULER_H, zoomX, scrollX, this.cssW, timeSig, fg1, fg2, border);
     ctx.strokeStyle = border;
@@ -273,15 +311,21 @@ export class TimelineCanvas {
     if (this.cssW === 0 || this.cssH === 0) return;
     const ctx = this.contentCtx;
     const project = this.deps.getProject();
-    const layout = buildLayout(project);
+    const layout = this.buildCurrentLayout(project);
     const zoomX = this.deps.getZoomX();
     const scrollX = this.deps.getScrollX();
     const scrollY = this.deps.getScrollY();
     const selectedClipIds = this.deps.getSelectedClipIds();
     const missingSampleIds = this.deps.getMissingSampleIds?.() ?? EMPTY_IDS;
-    const accent2 = readCssVar("--accent-2", "#2dd4bf");
-    const danger = readCssVar("--danger", "#ef4444");
-    const foreground = readCssVar("--fg-0", "#f4f6fb");
+    const colors: TimelineContentColors = {
+      selection: readCssVar("--accent-2"),
+      danger: readCssVar("--danger"),
+      foreground: readCssVar("--fg-0"),
+      clipKindMuted: readCssVar("--canvas-clip-kind-muted"),
+      waveformPlaceholder: readCssVar("--canvas-waveform-placeholder"),
+      midiNote: readCssVar("--canvas-midi-note"),
+      patternStep: readCssVar("--canvas-pattern-step"),
+    };
 
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     ctx.save();
@@ -304,13 +348,45 @@ export class TimelineCanvas {
           scrollX,
           this.cssW,
           selectedClipIds.has(clip.id),
-          accent2,
+          colors,
           project.meta.bpm,
           this.dimmedClipIds.has(clip.id),
           clip.type === "audio" && missingSampleIds.has(clip.sampleId),
-          danger,
-          foreground,
         );
+      }
+    }
+    for (const lane of project.automation) {
+      const top = layout.automationLaneTops.get(lane.id);
+      if (top === undefined || lane.points.length === 0) continue;
+      const values = lane.points.map((point) => point.value);
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = Math.max(0.000001, max - min);
+      const toY = (value: number) =>
+        top + 8 + (1 - (value - min) / span) * (AUTOMATION_LANE_H - 16);
+      ctx.beginPath();
+      const startBeat = Math.max(0, xToBeat(HEADER_W, zoomX, scrollX));
+      const endBeat = xToBeat(this.cssW, zoomX, scrollX);
+      const sampleCount = Math.max(2, Math.ceil((this.cssW - HEADER_W) / 12));
+      for (let index = 0; index <= sampleCount; index += 1) {
+        const beat = startBeat + (endBeat - startBeat) * (index / sampleCount);
+        const value = evaluateAutomationAt(lane.points, beat);
+        if (value === undefined) continue;
+        const x = beatToX(beat, zoomX, scrollX);
+        const y = toY(value);
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = colors.selection;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = colors.foreground;
+      for (const point of lane.points) {
+        const x = beatToX(point.beat, zoomX, scrollX);
+        if (x < HEADER_W - 6 || x > this.cssW + 6) continue;
+        ctx.beginPath();
+        ctx.arc(x, toY(point.value), 4, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
     ctx.restore();
@@ -330,7 +406,7 @@ export class TimelineCanvas {
       const left = Math.max(HEADER_W, x0);
       const right = Math.min(this.cssW, x1);
       if (right > left) {
-        ctx.fillStyle = "rgba(45, 212, 191, 0.18)";
+        ctx.fillStyle = readCssVar("--canvas-loop-overlay");
         ctx.fillRect(left, 0, right - left, RULER_H);
       }
     }
@@ -344,7 +420,7 @@ export class TimelineCanvas {
     ctx.beginPath();
     ctx.rect(HEADER_W, 0, this.cssW - HEADER_W, this.cssH);
     ctx.clip();
-    ctx.strokeStyle = readCssVar("--accent", "#ff8c3a");
+    ctx.strokeStyle = readCssVar("--accent");
     ctx.lineWidth = 1.5;
     strokeLineV(ctx, x, 0, this.cssH);
     ctx.restore();
@@ -362,8 +438,8 @@ export class TimelineCanvas {
       const top = Math.max(RULER_H, Math.min(startY, endY));
       const width = Math.max(0, Math.max(startX, endX) - left);
       const height = Math.max(0, Math.max(startY, endY) - top);
-      ctx.fillStyle = "rgba(45, 212, 191, 0.12)";
-      ctx.strokeStyle = readCssVar("--accent-2", "#2dd4bf");
+      ctx.fillStyle = readCssVar("--canvas-accent-overlay");
+      ctx.strokeStyle = readCssVar("--accent-2");
       ctx.setLineDash([4, 3]);
       ctx.fillRect(left, top, width, height);
       ctx.strokeRect(left + 0.5, top + 0.5, Math.max(0, width - 1), Math.max(0, height - 1));
@@ -372,7 +448,7 @@ export class TimelineCanvas {
     if (overlay.snapBeat !== undefined) {
       const snapX = beatToX(overlay.snapBeat, zoomX, scrollX);
       if (snapX >= HEADER_W && snapX <= this.cssW) {
-        ctx.strokeStyle = readCssVar("--accent-2", "#2dd4bf");
+        ctx.strokeStyle = readCssVar("--accent-2");
         strokeLineV(ctx, snapX, RULER_H, this.cssH);
       }
     }
@@ -395,7 +471,8 @@ export class TimelineCanvas {
     const track = project.tracks.find((candidate) => candidate.id === focus.trackId);
     if (!track) return;
     const trackTop =
-      (buildLayout(project).trackTops.get(track.id) ?? RULER_H) - this.deps.getScrollY();
+      (this.buildCurrentLayout(project).trackTops.get(track.id) ?? RULER_H) -
+      this.deps.getScrollY();
     let left = HEADER_W + 2;
     let width = Math.max(0, this.cssW - HEADER_W - 4);
     let top = trackTop + 2;
@@ -412,7 +489,7 @@ export class TimelineCanvas {
     }
     if (width <= 0 || height <= 0 || top >= this.cssH || top + height <= RULER_H) return;
     ctx.save();
-    ctx.strokeStyle = readCssVar("--focus-ring", readCssVar("--accent-2"));
+    ctx.strokeStyle = readCssVar("--focus-ring");
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 3]);
     ctx.strokeRect(left, top, width, height);
@@ -429,7 +506,7 @@ export class TimelineCanvas {
     const project = this.deps.getProject();
     const track = project.tracks.find((candidate) => candidate.id === overlay.trackId);
     if (!track) return;
-    const layout = buildLayout(project);
+    const layout = this.buildCurrentLayout(project);
     const top = (layout.trackTops.get(track.id) ?? RULER_H) - this.deps.getScrollY();
     const x0 = fullTrack ? HEADER_W : beatToX(overlay.startBeat, zoomX, scrollX);
     const x1 = fullTrack
@@ -439,15 +516,19 @@ export class TimelineCanvas {
     const right = Math.min(this.cssW, x1);
     if (right > left) {
       ctx.fillStyle = overlay.invalid
-        ? "rgba(239, 68, 68, 0.18)"
-        : (overlay.color ?? "rgba(45, 212, 191, 0.2)");
+        ? readCssVar("--canvas-danger-overlay")
+        : (overlay.color ?? readCssVar("--canvas-ghost"));
       ctx.strokeStyle = overlay.invalid
-        ? readCssVar("--danger", "#ef4444")
-        : readCssVar("--accent-2", "#2dd4bf");
+        ? readCssVar("--danger")
+        : readCssVar("--accent-2");
       ctx.lineWidth = 1;
       ctx.fillRect(left, top + 4, right - left, track.height - 8);
       ctx.strokeRect(left + 0.5, top + 4.5, right - left - 1, track.height - 9);
     }
+  }
+
+  private buildCurrentLayout(project: Project) {
+    return buildLayout(project, this.deps.getExpandedAutomationLaneIds?.() ?? EMPTY_IDS);
   }
 }
 
@@ -537,12 +618,10 @@ function drawClip(
   scrollX: number,
   viewportWidth: number,
   selected: boolean,
-  selectionColor: string,
+  colors: TimelineContentColors,
   bpm: number,
   dimmed: boolean,
   missingSample: boolean,
-  dangerColor: string,
-  foregroundColor: string,
 ): void {
   const x0 = beatToX(clip.startBeat, zoomX, scrollX);
   const x1 = beatToX(clip.startBeat + clip.lengthBeats, zoomX, scrollX);
@@ -562,12 +641,12 @@ function drawClip(
   ctx.clip();
   ctx.fillStyle = `${track.color}55`;
   ctx.fillRect(x0, y, width, height);
-  ctx.strokeStyle = selected ? selectionColor : track.color;
+  ctx.strokeStyle = selected ? colors.selection : track.color;
   ctx.lineWidth = selected ? 2 : 1;
   ctx.strokeRect(x0 + 0.5, y + 0.5, width - 1, height - 1);
   ctx.fillStyle = track.color;
   ctx.fillRect(x0, y, width, 12);
-  ctx.fillStyle = foregroundColor;
+  ctx.fillStyle = colors.foreground;
   ctx.font = "10px Inter, system-ui";
   ctx.textBaseline = "middle";
   ctx.fillText(clip.name, x0 + 4, y + 6);
@@ -576,17 +655,27 @@ function drawClip(
     drawMissingSampleOverlay(
       ctx,
       { x: x0, y: y + 12, width, height: height - 12 },
-      dangerColor,
-      foregroundColor,
+      colors.danger,
+      colors.foreground,
     );
   } else if (clip.type === "audio") {
-    drawAudioWaveform(ctx, clip, x0, y + 14, width, height - 18, zoomX, bpm);
+    drawAudioWaveform(
+      ctx,
+      clip,
+      x0,
+      y + 14,
+      width,
+      height - 18,
+      zoomX,
+      bpm,
+      colors.waveformPlaceholder,
+    );
   } else if (clip.type === "midi") {
-    drawMidiNotes(ctx, clip, x0, y + 14, width, height - 18);
+    drawMidiNotes(ctx, clip, x0, y + 14, width, height - 18, colors.midiNote);
   } else {
-    drawPatternDots(ctx, clip, x0, y + 14, width, height - 18);
+    drawPatternDots(ctx, clip, x0, y + 14, width, height - 18, colors.patternStep);
   }
-  ctx.fillStyle = missingSample ? dangerColor : "rgba(255,255,255,0.4)";
+  ctx.fillStyle = missingSample ? colors.danger : colors.clipKindMuted;
   ctx.font = "9px Inter, system-ui";
   ctx.fillText(missingSample ? MISSING_SAMPLE_LABEL : clip.type, x0 + 4, y + height - 8);
   ctx.restore();
@@ -601,12 +690,13 @@ function drawAudioWaveform(
   height: number,
   zoomX: number,
   bpm: number,
+  placeholderColor: string,
 ): void {
   if (!clip.sampleId || height <= 0) return;
   const peaks = getPeaksSync(clip.sampleId);
   if (!peaks) {
     void preloadPeaks(clip.sampleId);
-    ctx.fillStyle = "rgba(255,255,255,0.05)";
+    ctx.fillStyle = placeholderColor;
     ctx.fillRect(x, y + height / 2 - 1, width, 2);
     return;
   }
@@ -645,6 +735,7 @@ function drawMidiNotes(
   y: number,
   width: number,
   height: number,
+  noteColor: string,
 ): void {
   if (clip.notes.length === 0) return;
   let low = 127;
@@ -654,7 +745,7 @@ function drawMidiNotes(
     if (note.pitch > high) high = note.pitch;
   }
   const range = Math.max(1, high - low + 1);
-  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.fillStyle = noteColor;
   for (const note of clip.notes) {
     const noteX = x + (note.startBeat / clip.lengthBeats) * width;
     const noteWidth = Math.max(1, (note.lengthBeats / clip.lengthBeats) * width);
@@ -670,11 +761,12 @@ function drawPatternDots(
   y: number,
   width: number,
   height: number,
+  stepColor: string,
 ): void {
   const rows = clip.steps.length;
   if (rows === 0) return;
   const cellHeight = height / rows;
-  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  ctx.fillStyle = stepColor;
   for (let rowIndex = 0; rowIndex < rows; rowIndex += 1) {
     const row = clip.steps[rowIndex];
     if (!row) continue;

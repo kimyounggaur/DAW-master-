@@ -3,6 +3,7 @@ import { migrateWithReport } from "@/model/migrations";
 import { useProjectStore } from "@/state/projectStore";
 import { useRecoveryNoticeStore } from "@/state/recoveryNoticeStore";
 import { useUiStore } from "@/state/uiStore";
+import { t } from "@/i18n";
 import {
   getLatestProject,
   getProject,
@@ -72,7 +73,7 @@ export function startAutosave(): () => void {
         console.warn("autosave failed", error);
         if (stopped) return;
         setSaveState("error");
-        useUiStore.getState().showToast("저장 실패. 다시 시도", "error");
+        useUiStore.getState().showToast(t("autosave.failedRetry"), "error");
       }
     });
   };
@@ -136,7 +137,7 @@ export async function loadLatestProject(): Promise<boolean> {
     useUiStore.getState().setSaveState("idle");
     if (migration.recovered) {
       useUiStore.getState().showToast(
-        `프로젝트를 복구했습니다. ${migration.issues.length}개 항목을 건너뛰었습니다.`,
+        t("autosave.recoveredWithSkipped", { count: migration.issues.length }),
         "error",
       );
     }
@@ -146,8 +147,8 @@ export async function loadLatestProject(): Promise<boolean> {
     console.warn("loadLatestProject failed", error);
     useUiStore.getState().showToast(
       error instanceof Error
-        ? `저장된 프로젝트를 복구하지 못했습니다: ${error.message}`
-        : "저장된 프로젝트를 복구하지 못했습니다.",
+        ? t("autosave.restoreFailedWithReason", { reason: error.message })
+        : t("autosave.restoreFailed"),
       "error",
     );
     return false;

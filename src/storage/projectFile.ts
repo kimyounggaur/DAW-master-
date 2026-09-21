@@ -1,4 +1,5 @@
 import { FLOWDAW_MIME_TYPE } from "./projectBundleCodec";
+import { t } from "@/i18n";
 
 export interface ProjectWritableStream {
   write(data: Blob): Promise<void>;
@@ -52,12 +53,12 @@ export async function pickProjectFileHandle(
   target: Window = window,
 ): Promise<ProjectFileHandle> {
   const picker = (target as ProjectFilePickerWindow).showSaveFilePicker;
-  if (!picker) throw new Error("File System Access API is unavailable.");
+  if (!picker) throw new Error(t("project.fileAccessUnavailable"));
   const handle = await picker.call(target, {
     suggestedName: ensureFlowDawExtension(suggestedName),
     types: [
       {
-        description: "FlowDAW 프로젝트",
+        description: t("project.defaultShareTitle"),
         accept: { [FLOWDAW_MIME_TYPE]: [".flowdaw"] },
       },
     ],

@@ -29,9 +29,9 @@ export function strokeLineH(ctx: CanvasRenderingContext2D, y: number, x0: number
   ctx.stroke();
 }
 
-export function readCssVar(name: string, fallback = "#000"): string {
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
+export function readCssVar(name: string): string {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return "";
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 export function clamp(v: number, lo: number, hi: number): number {

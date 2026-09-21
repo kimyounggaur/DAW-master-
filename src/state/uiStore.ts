@@ -23,6 +23,9 @@ export interface UiState {
   selectedTrackId: string | null;
   selectedClipIds: Set<string>;
   selectedNoteIds: Set<string>;
+  expandedAutomationLaneIds: Set<string>;
+  selectedAutomationLaneId: string | null;
+  selectedAutomationPointBeat: number | null;
   zoomX: number;
   zoomY: number;
   scrollX: number;
@@ -44,6 +47,8 @@ export interface UiState {
   selectClip: (id: string | null, mode?: SelectionMode) => void;
   selectClips: (ids: readonly string[], mode: SelectionMode) => void;
   selectNotes: (ids: readonly string[], mode: SelectionMode) => void;
+  toggleAutomationLane: (laneId: string) => void;
+  selectAutomationPoint: (laneId: string | null, beat?: number | null) => void;
   setZoom: (x?: number, y?: number) => void;
   setScroll: (x?: number, y?: number) => void;
   setSnap: (snap: SnapValue) => void;
@@ -95,6 +100,9 @@ export const useUiStore = create<UiState>()((set) => ({
   selectedTrackId: null,
   selectedClipIds: new Set(),
   selectedNoteIds: new Set(),
+  expandedAutomationLaneIds: new Set(),
+  selectedAutomationLaneId: null,
+  selectedAutomationPointBeat: null,
   zoomX: 32,
   zoomY: 64,
   scrollX: 0,
@@ -136,6 +144,15 @@ export const useUiStore = create<UiState>()((set) => ({
       const selectedNoteIds = updateSelection(state.selectedNoteIds, ids, mode);
       return setsEqual(selectedNoteIds, state.selectedNoteIds) ? state : { selectedNoteIds };
     }),
+  toggleAutomationLane: (laneId) =>
+    set((state) => {
+      const expandedAutomationLaneIds = new Set(state.expandedAutomationLaneIds);
+      if (expandedAutomationLaneIds.has(laneId)) expandedAutomationLaneIds.delete(laneId);
+      else expandedAutomationLaneIds.add(laneId);
+      return { expandedAutomationLaneIds };
+    }),
+  selectAutomationPoint: (selectedAutomationLaneId, selectedAutomationPointBeat = null) =>
+    set({ selectedAutomationLaneId, selectedAutomationPointBeat }),
   setZoom: (x, y) =>
     set((s) => ({
       zoomX: x !== undefined ? Math.max(4, Math.min(256, x)) : s.zoomX,
